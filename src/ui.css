@@ -364,3 +364,16 @@ th {
 .tester p,.tester .key,#signal{font-size:clamp(14px,1.27cqw,24px)}
 .tester{width:49cqw;gap:.7cqw}
 @media(max-width:1040px){.tester .demo{width:24cqw}.tester{width:56cqw}}
+#hud.alignHeight::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 3cqw;
+  height: 3cqw;
+  border-radius: 50%;
+  border: .24cqw solid #fff;
+  background: radial-gradient(circle, #ffd24e 12%, #15223b 14%);
+  box-shadow: 0 0 0 .14cqw #15223b, 0 0 0 100vmax #0c122966;
+}

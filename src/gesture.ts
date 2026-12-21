@@ -16,35 +16,37 @@ export const standard: Calibration = {
   restCurl: 0,
   fullCurl: 1,
 }
+export const MAX_LIFT = 20
 export function mapTip(p: Point, c: Calibration, lift = 0): Point {
   const y = clamp((p.y - c.top) / (c.bottom - c.top))
   // Keep the correction constant across most of the field. Taper it near
   // the edges so both the top and bottom of the screen remain reachable.
-  const edge = Math.min(1, y / 0.12, (1 - y) / 0.12)
+  const edge = Math.min(1, y / 0.25, (1 - y) / 0.25)
   return {
     x: clamp((1 - p.x - c.left) / (c.right - c.left)) * W,
-    y: (y - (edge * clamp(lift, -6, 8)) / 100) * H,
+    y: (y - (edge * clamp(lift, -MAX_LIFT, MAX_LIFT)) / 100) * H,
   }
 }
-// Bend is zero at full extension. Correct y for the camera aspect ratio.
-export function bend(m: Mark[], i: number, aspect = 4 / 3) {
+// Compare directions in camera space, correcting the video aspect ratio.
+function angleBetween(m: Mark[], i: number, j: number, k: number, l: number, aspect: number) {
   const vector = (a: Mark, b: Mark) => [a.x - b.x, (a.y - b.y) / aspect, a.z - b.z]
-  const a = vector(m[i + 1], m[i]),
-    b = vector(m[i + 3], m[i + 1])
-  return (
-    (Math.acos(
-      clamp(
-        a.reduce((s, v, j) => s + v * b[j], 0) /
-          Math.max(0.000001, Math.hypot(...a) * Math.hypot(...b)),
-        -1,
-        1,
-      ),
-    ) *
-      180) /
-    Math.PI
-  )
+  const a = vector(m[j], m[i]), b = vector(m[l], m[k])
+  const magnitude = Math.hypot(...a) * Math.hypot(...b)
+  const dot = a.reduce((sum, v, n) => sum + v * b[n], 0)
+  return Math.acos(clamp(dot / Math.max(.00000001, magnitude), -1, 1)) * 180 / Math.PI
 }
-export type Sample = { tip: Point; wrist: Point; indexExtended: boolean; curl: number | null; open: boolean }
+export function bend(m: Mark[], i: number, aspect = 4 / 3) {
+  return angleBetween(m, i, i + 1, i + 1, i + 3, aspect)
+}
+export type Sample = {
+  tip: Point
+  wrist: Point
+  indexExtended: boolean
+  palmTravel: number
+  angle: number | null
+  curl: number | null
+  open: boolean
+}
 export function observe(m: Mark[], aspect: number): Sample | null {
   if (
     m.length !== 21 ||
@@ -56,16 +58,28 @@ export function observe(m: Mark[], aspect: number): Sample | null {
   const dist = (a: Mark, b: Mark) => Math.hypot(a.x - b.x, (a.y - b.y) / aspect, a.z - b.z)
   const length = dist(m[0], m[9])
   if (length < 0.035 || !Number.isFinite(length)) return null
-  // Only the middle finger controls firing. Require both a joint bend and
-  // shortening toward the wrist. A straight finger pivoting at the knuckle
-  // must not fire. Normalize by finger length for hand size and camera distance.
+  // The index defines the reference direction. Compare it to the section
+  // beyond the middle finger's first joint, whether the base is bent or not.
   const segments = [9, 10, 11].map(i => dist(m[i], m[i + 1]))
   const path = segments[0] + segments[1] + segments[2]
-  const valid = segments.every(n => n > .045 * length) && path > .4 * length && path < 1.8 * length
-  const flex = clamp((bend(m, 9, aspect) - 15) / 110)
-  const towardPalm = clamp((length + path - dist(m[0], m[12])) / Math.max(.0001, .78 * path))
+  const valid = segments.every(n => n > .045 * length) && path > .4 * length && path < 1.8 * length &&
+    dist(m[5], m[8]) > .15 * length && dist(m[10], m[12]) > .08 * length
+  const angle = angleBetween(m, 5, 8, 10, 12, aspect)
+  // Rest around 90 degrees. Require independent evidence of middle finger
+  // flexion toward the palm, so moving just the index cannot pull the trigger.
+  const palmAngle = angleBetween(m, 0, 9, 10, 12, aspect)
+  const flex = bend(m, 9, aspect)
+  const palmTravel = (length + path - dist(m[0], m[12])) / Math.max(.0001, path)
+  const curl = clamp(Math.min(
+    (angle - 90) / 60,
+    (palmAngle - 90) / 32,
+    (flex - 10) / 35,
+    palmTravel / .78,
+  ))
   return {
-    curl: valid ? Math.min(flex, towardPalm) : null,
+    palmTravel,
+    angle: valid ? angle : null,
+    curl: valid ? curl : null,
     tip: m[8],
     wrist: m[0],
     indexExtended: bend(m, 5, aspect) < 65, // Used only for reload gestures.
@@ -74,6 +88,27 @@ export function observe(m: Mark[], aspect: number): Sample | null {
 }
 const median = (values: number[]) =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0
+// Measure vertical bias directly from the user's indicated screen centre.
+// Keep a short median to reject a single faulty landmark. Don't overwrite
+// a good setting if the hand leaves the frame or is still moving.
+export class AimCenter {
+  private samples: number[] = []
+  private stamp = -Infinity
+  add(s: Sample | null, stamp: number, c: Calibration) {
+    if (!s || stamp - this.stamp > 350) this.samples = []
+    if (!s || stamp <= this.stamp) return
+    this.stamp = stamp
+    this.samples.push(100 * ((s.tip.y - c.top) / (c.bottom - c.top) - .5))
+    if (this.samples.length > 5) this.samples.shift()
+  }
+  correction(now: number): number | null {
+    if (this.samples.length < 5 || now - this.stamp > 350) return null
+    const bias = median(this.samples)
+    if (Math.abs(bias) > MAX_LIFT || this.samples.filter(v => Math.abs(v - bias) <= 3).length < 4)
+      return null
+    return Math.round(bias * 2) / 2
+  }
+}
 export class Calibrator {
   stage = 0
   box = { left: 1, right: 0, top: 1, bottom: 0 }
@@ -81,7 +116,7 @@ export class Calibrator {
   peaks: number[] = []
   private recent: number[] = []
   private peak = 0
-  hint = 'Straighten your middle finger'
+  hint = 'Rest middle finger at 90°'
   get count() {
     return this.peaks.length
   }
@@ -98,6 +133,7 @@ export class Calibrator {
   }
   interrupt() {
     this.recent = []
+    if (this.rest.length < 6) this.rest = []
     this.peak = 0
   }
   add(s: Sample) {
@@ -118,9 +154,9 @@ export class Calibrator {
       return
     }
     if (this.rest.length < 6) {
-      if (s.curl <= .25) this.rest.push(s.curl)
+      if (s.angle !== null && s.angle >= 60 && s.angle <= 115 && s.curl <= .42) this.rest.push(s.curl)
       else this.rest = []
-      this.hint = 'Keep middle finger straight · ' + this.rest.length + '/6 samples'
+      this.hint = 'Rest near 90° · ' + this.rest.length + '/6 samples'
       if (this.rest.length < 6) return
     }
     this.recent.push(s.curl)
@@ -128,13 +164,13 @@ export class Calibrator {
     if (this.recent.length < 3) return
     const curl = median(this.recent)
     const rest = median(this.rest)
-    if (curl >= Math.max(.45, rest + .35)) this.peak = Math.max(this.peak, curl)
-    if (this.peak && curl <= rest + .13) {
+    if (curl >= Math.max(.40, rest + .28)) this.peak = Math.max(this.peak, curl)
+    if (this.peak && curl <= rest + .22) {
       this.peaks.push(this.peak)
       this.peak = 0
     }
     this.hint = this.count + '/2 · ' +
-      (this.peak ? 'Straighten middle finger' : 'Curl middle finger into palm')
+      (this.peak ? 'Return to 90°' : 'Curl middle finger into palm')
   }
   finish(): Calibration {
     return {
@@ -158,6 +194,7 @@ export class Gesture {
   previousTime = -Infinity
   private above = 0
   private below = 0
+  private restTravel = 0
   progress = 0
   private anchor: Point | null = null
   private anchorAt = 0
@@ -195,8 +232,8 @@ export class Gesture {
       reload = false
     const travel = c.fullCurl - c.restCurl
     const closeAt = Math.max(.33, c.restCurl + .5 * travel)
-    const releaseAt = c.restCurl + .2 * travel
-    if (s.curl === null) {
+    const releaseAt = Math.min(closeAt - .09, Math.max(.25, c.restCurl + .25 * travel))
+    if (s.curl === null || s.angle === null) {
       // An obscured joint must not interrupt aim or count as a press.
       this.armed = false
       this.above = this.below = this.progress = 0
@@ -204,9 +241,16 @@ export class Gesture {
       this.progress = s.curl < closeAt
         ? .5 * clamp((s.curl - c.restCurl) / (closeAt - c.restCurl))
         : .5 + .5 * clamp((s.curl - closeAt) / (c.fullCurl - closeAt))
-      this.above = s.curl <= releaseAt ? this.above + 1 : 0
-      if (this.above >= 2) this.armed = true
-      this.below = this.armed && s.curl >= closeAt ? this.below + 1 : 0
+      const relaxed = s.curl <= releaseAt && s.angle <= Math.max(115, 90 + 60 * releaseAt)
+      this.above = relaxed ? this.above + 1 : 0
+      if (this.above >= 2) {
+        this.armed = true
+        this.restTravel = s.palmTravel
+      }
+      // Aiming can change the angle between fingers. Check that the middle
+      // fingertip itself moved inward by at least 5% of the finger length.
+      const pulled = s.curl >= closeAt && s.palmTravel - this.restTravel >= .05
+      this.below = this.armed && pulled ? this.below + 1 : 0
     }
     // Dampen small twitches briefly, allowing deliberate sweeps to continue.
     if (this.armed && this.progress > 0.2 && prev) {

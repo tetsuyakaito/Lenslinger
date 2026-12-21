@@ -16,7 +16,7 @@ import { themes, themeAt } from './themes'
 import { Painter, hitsBird } from './art'
 import { bar, stats } from './hud'
 import { Camera } from './camera'
-import { Calibrator, Gesture, Tracking, standard, observe, type Sample } from './gesture'
+import { AimCenter, MAX_LIFT, Calibrator, Gesture, Tracking, standard, observe, type Sample } from './gesture'
 import { prefs, store } from './settings'
 import { Metrics, qualities } from './metrics'
 import { Sound } from './audio'
@@ -91,6 +91,8 @@ type Screen =
   | 'results'
 let testing=false, shots=0, flashUntil=0
 let sessionDefaults = false
+let centering: AimCenter | null = null
+let liftNotice = ''
 let forceCalibration = false
 let videoDelayed = false
 let screen: Screen = 'menu',
@@ -126,6 +128,7 @@ const message = (s: string) => {
   if (notice.textContent !== s) notice.textContent = s
 }
 function show(next: Screen, html = '', extra = '') {
+  endCentering(false)
   screen = next
   message('')
   world.classList.toggle('playing', screen === 'game')
@@ -154,7 +157,7 @@ function menu() {
   perf = new Metrics()
   show(
     'menu',
-    '<section><div class="eyebrow">Middle finger curl</div><h1 class="title">' +
+    '<section><div class="eyebrow">90° middle finger rest</div><h1 class="title">' +
       TITLE.slice(0, 4) +
       '<span>' +
       TITLE.slice(4) +
@@ -191,7 +194,7 @@ function choose(practice: boolean) {
       (practice
         ? 'Try a stationary target first. Switch to moving targets and compare all three reloads.'
         : 'Aim with your index finger. Curl your middle finger toward your palm to shoot. Or use the mouse to point and click.') +
-      '</p><p>Straighten your middle finger for the green ready arc. Use ↑ and ↓ to adjust aim height. Video stays on this device.</p><div class="row">' +
+      '</p><p>Rest your middle finger at 90° to your index for the green ready arc. Hold C to align aim height. Fine-tune with ↑ and ↓.</p><div class="row">' +
       btn('hands', 'Use camera', true) +
       btn('mouse', 'Use mouse') +
       '</div>' +
@@ -283,7 +286,7 @@ function showTest(){
   shots=0
   flashUntil=0
   show('test',
-    '<h2>Test curl</h2><p>Point your index finger to aim. Straighten your middle finger, curl it toward your palm to shoot, then straighten it again.</p>'+
+    '<h2>Test curl</h2><p>Point with your index. Rest your middle finger at about 90° to it. Curl farther into your palm to shoot, then return to 90°.</p>'+
     '<div id="guide" class="demo"><canvas id="preview" width="480" height="360"></canvas>'+
     '<i id="tip" class="dot" hidden></i><i id="middle" class="dot" hidden></i><i id="palm" class="dot" hidden></i></div>'+
     '<div class="key"><span>Index</span><span>Middle</span><span>Palm</span></div>'+
@@ -310,7 +313,8 @@ function testCurl(s:Sample|null,stamp:number,now:number){
     el('n').textContent=shots+(shots===1?' shot':' shots')
   }
   state.style.color=gesture.armed?'#71f5c0':'#ffcc68'
-  state.textContent=now<flashUntil?'Shot!':s.curl===null?'Show middle finger':gesture.armed?'Ready · Curl to fire':'Straighten middle finger'
+  const label = now < flashUntil ? 'Shot!' : gesture.armed ? 'Ready · Curl to fire' : 'Return to 90°'
+  state.textContent = s.angle === null ? 'Show both fingers' : Math.round(s.angle) + '° · ' + label
 }
 function calibrate() {
   show(
@@ -320,7 +324,7 @@ function calibrate() {
       '/2</h2><p>' +
       [
         'Move the yellow index dot left and right, then up and down. Cover your comfortable range.',
-        'Hold your middle finger straight. Curl it toward your palm and straighten it again. Repeat twice in total.',
+        'Point with your index and rest your middle finger at about 90° to it. Curl farther into your palm and return to 90° twice.',
       ][cal.stage] +
       '</p><div class="demo" id="guide"><canvas id="preview" width="400" height="300"></canvas><div id="reach" hidden></div><i class="dot" id="tip" hidden></i><i class="dot" id="palm" hidden style="background:#ff7ca3"></i><i class="dot" id="middle" hidden style="background:#57f2ca"></i></div><p id="progress">Looking for a hand…</p><div class="row">' +
       (inSession ? btn('mouse', 'Use mouse') : '') +
@@ -356,7 +360,7 @@ function feedCalibration(s: Sample | null) {
       ? 'Ready. Continue when comfortable.'
       : [
           'Horizontal ' + cal.coverage.width + '% · Vertical ' + cal.coverage.height + '%',
-          cal.hint,
+          (s.angle === null ? '' : Math.round(s.angle) + '° · ') + cal.hint,
         ][cal.stage]
   } else
     el('progress').textContent = videoDelayed
@@ -365,10 +369,15 @@ function feedCalibration(s: Sample | null) {
   ;(panel.querySelector('[data-action=next]') as HTMLButtonElement).disabled = !cal.ready
 }
 function track(s: Sample | null, stamp: number, now: number) {
-  const c = sessionDefaults ? standard : prefs.cal!
+  const c = sessionDefaults ? standard : (prefs.cal ?? standard)
   // Hand presence alone drives the countdown.
   const ok = tracking.update(now, !!s, !!s)
   ready = !!s && ok
+  if (centering) {
+    centering.add(s, stamp, c)
+    aim = null
+    return
+  }
   if (!s) {
     gesture.reset()
     aim = null
@@ -386,7 +395,7 @@ function track(s: Sample | null, stamp: number, now: number) {
   else if (event.reload) reload(true)
 }
 function paused() {
-  return screen !== 'game' || (input === 'hand' && tracking.paused)
+  return screen !== 'game' || !!centering || (input === 'hand' && tracking.paused)
 }
 function shoot(p: Point, stamp: number) {
   if (paused() || !ready) return
@@ -534,7 +543,7 @@ function settings() {
       range('smoothing', 'Aim smoothing', 80) +
       '<label><span>Aim lift <output id="liftValue" for="lift">' +
       prefs.lift +
-      '%</output></span><input id="lift" type="range" min="-6" max="8" step="0.5" value="' +
+      '%</output></span><input id="lift" type="range" min="-' + MAX_LIFT + '" max="' + MAX_LIFT + '" step="0.5" value="' +
       prefs.lift +
       '"></label>' +
       range('volume', 'Volume', 100) +
@@ -719,14 +728,44 @@ document.addEventListener('click', (event) => {
   }
 })
 let liftUntil = 0
+function endCentering(apply: boolean) {
+  if (!centering) return
+  const correction = centering.correction(performance.now())
+  centering = null
+  hud.classList.remove('alignHeight')
+  gesture.reset()
+  if (!apply) return
+  if (correction !== null) {
+    prefs.lift = correction
+    store()
+    liftNotice = 'Height aligned · Aim lift ' + prefs.lift + '%'
+  } else liftNotice = 'Height unchanged · Hold C and point steadily at the centre'
+  liftUntil = performance.now() + 2000
+}
+window.addEventListener('blur', () => endCentering(false))
+document.addEventListener('keyup', (e) => {
+  if (e.key.toLowerCase() === 'c') endCentering(true)
+})
 document.addEventListener('keydown', (e) => {
+  if (screen === 'game' && input === 'hand' && !e.ctrlKey && !e.altKey && !e.metaKey &&
+      e.key.toLowerCase() === 'c' && !e.repeat && !centering &&
+      !(e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement)) {
+    e.preventDefault()
+    centering = new AimCenter()
+    gesture.reset()
+    aim = null
+    hud.classList.add('alignHeight')
+    return
+  }
+  if (centering && e.key !== 'Escape') return
   if (screen === 'game' && input === 'hand' && !e.ctrlKey && !e.altKey && !e.metaKey &&
       (e.key === 'ArrowUp' || e.key === 'ArrowDown') &&
       !(e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement)) {
     e.preventDefault()
     if (e.repeat) return
-    prefs.lift = Math.min(8, Math.max(-6, prefs.lift + (e.key === 'ArrowUp' ? .5 : -.5)))
+    prefs.lift = Math.min(MAX_LIFT, Math.max(-MAX_LIFT, prefs.lift + (e.key === 'ArrowUp' ? .5 : -.5)))
     store()
+    liftNotice = 'Aim lift ' + prefs.lift + '%'
     liftUntil = performance.now() + 1200
     return
   }
@@ -791,7 +830,11 @@ class Meadow extends Phaser.Scene {
       if (mode() === 'auto' && round.autoReady()) reload(true)
     }
     if (game) {
-      if (input === 'hand' && tracking.paused)
+      if (centering) {
+        message(centering.correction(now) === null
+          ? 'Point at the centre ring · Keep holding C'
+          : 'Point at the centre ring · Release C to set height')
+      } else if (input === 'hand' && tracking.paused)
         message(
           tracking.stable < 0
             ? videoDelayed
@@ -802,7 +845,7 @@ class Meadow extends Phaser.Scene {
         )
       else if (input === 'hand' && (!ready || now - aimAt > tracking.grace))
         message('Hand out of view')
-      else if (input === 'hand' && now < liftUntil) message('Aim lift ' + prefs.lift + '%')
+      else if (input === 'hand' && now < liftUntil) message(liftNotice)
       else if (round.practice && input === 'mouse' && (trial === 'palm' || trial === 'flick'))
         message('Pause → Switch to camera to try this gesture')
       else if (round.slow > 0) message('Slow motion' + (!round.ammo ? ' · Reload' : ''))

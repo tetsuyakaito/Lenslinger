@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   Gesture,
+  AimCenter,
   Tracking,
   Calibrator,
   observe,
@@ -19,6 +20,8 @@ const pose = (press: number, x = 0.5, open = false, y = 0.4): Sample => ({
   tip: { x, y: 0.5 },
   wrist: { x: 0.4, y },
   indexExtended: true,
+  palmTravel: .45 + .004 * press,
+  angle: 90 + .6 * press,
   curl: press / 100,
   open,
 })
@@ -192,7 +195,7 @@ test('left and right middle curls work across wrist roll, scale and aspect ratio
     for (const a of [0, 30, 45, 60, 100])
       for (const aspect of [4 / 3, 16 / 9]) {
         const g = new Gesture()
-        const samples = [0, 0, 30, 120, 120, 145].map((p, i) => {
+        const samples = [87, 93, 100, 126, 132, 145].map((p, i) => {
           const angle = ((a + 2 * i) * Math.PI) / 180,
             k = 0.1 + i * 0.004
           const point = (x: number, y: number) => ({
@@ -202,7 +205,7 @@ test('left and right middle curls work across wrist roll, scale and aspect ratio
           })
           const m = Array.from({ length: 21 }, () => point(0, 0))
           m[0] = point(0, 1)
-          for (let j = 5; j <= 8; j++) m[j] = point((j - 5) * 0.4, 0)
+          for (let j = 5; j <= 8; j++) m[j] = point(.22, -(j - 5) * .31)
           const theta = p * Math.PI / 180
           m[10] = point(0, -.44)
           m[11] = point(.30 * Math.sin(theta), -.44 - .30 * Math.cos(theta))
@@ -287,7 +290,7 @@ test('hit testing honors visible wing and excludes empty sky', () => {
 function hand(degrees: number) {
   const m = Array.from({ length: 21 }, () => ({ x: .45, y: .5, z: 0 }))
   m[0].y = .7
-  m[8] = { x: .6, y: .25, z: 0 }
+  for (let i = 5; i <= 8; i++) m[i] = { x: .51, y: .5 - (i - 5) * .06, z: 0 }
   m[10].y = .41
   const angle = degrees * Math.PI / 180
   for (const [i, length] of [[11, .06], [12, .1]]) {
@@ -299,7 +302,7 @@ function hand(degrees: number) {
 test('thumb can touch the middle fingertip without firing, then stay still throughout two shots', () => {
   const g = new Gesture()
   const fired: number[] = []
-  const frames = [0, 0, 0, 0, 0, 40, 100, 125, 140, 150, 110, 0, 0, 125, 125]
+  const frames = [90, 90, 90, 90, 90, 90, 125, 135, 140, 150, 110, 90, 95, 125, 125]
   frames.forEach((degrees, i) => {
     const m = hand(degrees)
     m[4] = i === 2 || i === 3 ? { ...m[12] } : { x: .2, y: .55, z: .01 }
@@ -327,15 +330,120 @@ test('only middle curl controls fire, independent of index bend', () => {
     g.feed({...pose(curl), indexExtended: i < 2}, 33 * i, standard, 0, 'manual').fire)
   assert.deepEqual(events, [false,false,false,false,false,true])
 })
-test('lift raises centre aim by 5% with no horizontal change and preserves both edges', () => {
+test('lift raises centre aim by 9% with no horizontal change and preserves both edges', () => {
   const aim = (y: number, lift: number) => mapTip({x: .45, y}, standard, lift)
   const base = aim(.5, 0), lifted = aim(.5, defaults.lift)
   assert.equal(lifted.x, base.x)
-  assert.ok(Math.abs(base.y - lifted.y - 13.5) < 1e-6)
-  assert.ok(lifted.y < aim(.5, 2).y)
-  for (const lift of [-6, 0, 5, 8]) {
+  assert.ok(Math.abs(base.y - lifted.y - 24.3) < 1e-6)
+  assert.ok(lifted.y < aim(.5, 5).y)
+  for (const lift of [-20, -6, 0, 5, 9, 20]) {
     assert.equal(aim(standard.top, lift).y, 0)
     assert.equal(aim(standard.bottom, lift).y, 270)
     for (let i = 1; i <= 100; i++) assert.ok(aim(i/100, lift).y >= aim((i-1)/100, lift).y)
+  }
+})
+
+test('going from straight to a right angle does not shoot, returning to 90 rearms', () => {
+  const g = new Gesture()
+  const frames = [0, 0, 60, 85, 90, 95, 101, 110, 130, 132, 144, 135, 90, 130, 145, 102, 93, 135, 140]
+  const fires = frames.map((degrees, i) => {
+    const s = observe(hand(degrees), 1)!
+    assert.ok(Math.abs(s.angle! - degrees) < 1e-4)
+    return g.feed(s, i * 33, standard, .26, 'manual').fire ? i : -1
+  })
+  assert.deepEqual(fires.filter(i => i !== -1), [9,18])
+})
+test('a middle finger bent at the base can curl into the palm without straightening', () => {
+  const g = new Gesture()
+  const fired = [0,0,15,55,65,70,0,0,50,60].map((degrees, i) => {
+    const m = hand(0)
+    m[10] = {x: .45, y: .5, z: -.09}
+    for (const [j,d] of [[11,.06],[12,.1]]) {
+      const angle = degrees * Math.PI / 180
+      m[j].y = .5 + Math.sin(angle)*d
+      m[j].z = -.09 - Math.cos(angle)*d
+    }
+    const s = observe(m, 1)!
+    return g.feed(s, 33*i, standard, 0, 'manual').fire ? i : -1
+  })
+  assert.deepEqual(fired.filter(i => i !== -1), [4,9])
+})
+test('moving only the index while the middle stays at rest cannot fire', () => {
+  const g = new Gesture()
+  for (let i = 0; i < 8; i++) {
+    const m = hand(90)
+    if (i >= 3) m[8].z = .24
+    assert.equal(g.feed(observe(m,1)!, i*33, standard, 0,'manual').fire, false)
+  }
+})
+test('calibration accepts a 90 degree rest and two partial curls', () => {
+  const c = new Calibrator()
+  c.add(pose(0,.25))
+  c.add({...pose(0), tip: {x:.75, y:.74}})
+  assert.ok(c.ready)
+  c.stage++
+  const frames = [92,94,87,89,92,91,90,90,135,135,91,90,132,130,95,93]
+  for (const d of frames) c.add(observe(hand(d),1)!)
+  assert.ok(c.ready)
+  const g = new Gesture()
+  const shots = [95,95,125,127,90,90,130,130].map((d,i) =>
+     g.feed(observe(hand(d),1)!, i*33, c.finish(), 0,'manual').fire)
+  assert.deepEqual(shots,[false,false,false,true,false,false,false,true])
+})
+test('height calibration compensates measured bias and rejects a single bad frame', () => {
+  for(const c of [standard, {...standard,top:.23, bottom:.69}]) {
+    for(const bias of [-.13,0,.09,.16]) {
+      const center = new AimCenter()
+      const y = c.top + (.5+bias)*(c.bottom-c.top)
+      for (let i=0;i<5;i++) center.add({...pose(0),tip:{x:.5,y:i===2 ? .15 : y}}, i*33,c)
+      const lift = center.correction(145)
+      assert.notEqual(lift,null)
+      assert.ok(Math.abs(mapTip({x:.5,y},c,lift!).y-135) < .001)
+      assert.equal(center.correction(600),null)
+      center.add(null,610,c)
+      assert.equal(center.correction(620),null)
+    }
+  }
+})
+test('unstable and out of range centre samples leave the existing height intact', () => {
+  for (const ys of [[.5,.5,.5,.5],[.5,.4,.6,.46,.53],[.8,.81,.8,.8,.8]]) {
+    const center = new AimCenter()
+    ys.forEach((y,i)=>center.add({...pose(0),tip:{x:.5,y}},i*33,standard))
+    assert.equal(center.correction(150),null)
+  }
+})
+
+test('rotating the index alone cannot fire even with the middle already bent toward the wrist', () => {
+  const g = new Gesture()
+  for(let i = 0; i < 6; i++) {
+    const m = hand(135)
+    if (i < 3) m[8].z = -.18
+    const sample = observe(m,1)!
+    assert.ok(i < 3 ? sample.angle! < 95 : sample.curl! > .5)
+    assert.equal(g.feed(sample,33*i,standard,0,'manual').fire,false)
+    if (i === 2) assert.ok(g.armed)
+  }
+})
+test('new settings preserve a calibrated 90-degree rest and height without loading old curl thresholds', async () => {
+  const { read, store, prefs, key } = await import('../src/settings')
+  const data = new Map<string,string>([['lenslinger.curl.1', JSON.stringify({lift:5,cal:standard})]])
+  const prev = globalThis.localStorage
+  const backup = {...prefs}
+  try {
+    Object.defineProperty(globalThis, 'localStorage', {configurable:true,value:{
+      getItem: (k:string) => data.get(k) ?? null,
+      setItem: (k:string, v:string) => data.set(k,v)
+    }})
+    assert.equal(read().lift, 9)
+    assert.equal(read().cal, null)
+    prefs.lift = 12.5
+    prefs.cal = {...standard,restCurl:.18,fullCurl:.72}
+    store()
+    assert.equal(read().lift,12.5)
+    assert.deepEqual(read().cal, prefs.cal)
+    assert.ok(data.has(key))
+  } finally {
+    Object.assign(prefs, backup)
+    Object.defineProperty(globalThis, 'localStorage', {configurable:true,value:prev})
   }
 })
