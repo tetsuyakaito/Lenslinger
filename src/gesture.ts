@@ -13,8 +13,8 @@ export const standard: Calibration = {
   right: 0.82,
   top: 0.18,
   bottom: 0.82,
-  openGap: 1,
-  downGap: 0.2,
+  openGap: .76,
+  downGap: .04,
 }
 export function mapTip(p: Point, c: Calibration, lift = 0): Point {
   const y = clamp((p.y - c.top) / (c.bottom - c.top))
@@ -52,12 +52,13 @@ export function observe(m: Mark[], aspect: number): Sample | null {
     Math.hypot(m[0].x - m[9].x, m[0].y - m[9].y) < 0.045
   )
     return null
-  // Thumb tip to middle knuckle in palm units, independent of in-plane roll.
+  // Thumb tip to middle fingertip in palm units, independent of in-plane roll.
   const dist = (a: Mark, b: Mark) => Math.hypot(a.x - b.x, (a.y - b.y) / aspect, a.z - b.z)
   const length = dist(m[0], m[9])
   if (length < 0.035 || !Number.isFinite(length)) return null
   return {
-    gap: dist(m[4], m[9]) / length,
+    // Depth is noisier than the image coordinates when the tips overlap.
+    gap: Math.hypot(m[4].x-m[12].x,(m[4].y-m[12].y)/aspect,.35*(m[4].z-m[12].z))/length,
     tip: m[8],
     wrist: m[0],
     bend: bend(m, 5, aspect),
@@ -66,7 +67,7 @@ export function observe(m: Mark[], aspect: number): Sample | null {
 }
 const median = (values: number[]) =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0
-const pointing = (s: Sample) => !s.open && s.bend < 50
+const pointing = (s: Sample) => s.bend < 65
 export class Calibrator {
   stage = 0
   box = { left: 1, right: 0, top: 1, bottom: 0 }
@@ -74,7 +75,7 @@ export class Calibrator {
   lows: number[] = []
   private recent: number[] = []
   private low = Infinity
-  hint = 'Hold your thumb up'
+  hint = 'Separate thumb and middle finger'
   get count() {
     return this.lows.length
   }
@@ -106,28 +107,28 @@ export class Calibrator {
     }
     if (this.ready) return
     if (!pointing(s)) {
-      this.hint = s.open ? 'Tuck your other fingers' : 'Straighten your index finger'
+      this.hint = 'Point your index finger'
       this.interrupt()
       return
     }
     if (this.raised.length < 6) {
       if (s.gap >= 0.5) this.raised.push(s.gap)
-      this.hint = 'Thumb up · ' + this.raised.length + '/6 samples'
+      this.hint = 'Hold fingertips apart · ' + this.raised.length + '/6 samples'
       if (this.raised.length < 6) return
     }
     const top = median(this.raised)
     this.recent.push(s.gap)
     if (this.recent.length > 3) this.recent.shift()
     const gap = median(this.recent)
-    if (gap <= top * 0.7) this.low = Math.min(this.low, gap)
-    if (Number.isFinite(this.low) && gap >= top * 0.88) {
+    if (gap <= Math.min(.45,top * .7)) this.low = Math.min(this.low, gap)
+    if (Number.isFinite(this.low) && gap >= top * 0.76) {
       this.lows.push(this.low)
       this.low = Infinity
     }
     this.hint =
       this.count +
       '/2 · ' +
-      (Number.isFinite(this.low) ? 'Lift your thumb' : 'Lower thumb toward middle knuckle')
+      (Number.isFinite(this.low) ? 'Separate fingertips' : 'Pinch thumb and middle fingertip')
   }
   finish(): Calibration {
     return {
@@ -184,17 +185,22 @@ export class Gesture {
     this.lastSample = stamp
     const prev = this.last
     let aim = this.point(s, stamp, c, smoothing, lift)
-    const extended = s.bend < 50
+    const extended = s.bend < 65
     let fire = false,
       reload = false
-    this.progress = clamp((c.openGap - s.gap) / Math.max(0.1, c.openGap - c.downGap))
+    // Preserve halfway travel but constrain distances to a comfortable pinch.
+    const closeAt = clamp((c.openGap+c.downGap)/2,.22,.45)
+    const releaseAt = clamp(.8*c.openGap+.2*c.downGap,closeAt+.15,.69)
+    this.progress = s.gap>=closeAt
+      ? .5*clamp(1-(s.gap-closeAt)*.6/(releaseAt-closeAt))
+      : .5+.5*clamp(1-s.gap/closeAt)
     if (!pointing(s)) {
       this.armed = false
       this.above = this.below = 0
     } else {
-      this.above = this.progress <= 0.200001 ? this.above + 1 : 0
+      this.above = s.gap >= releaseAt - 1e-7 ? this.above + 1 : 0
       if (this.above >= 2) this.armed = true
-      this.below = this.armed && this.progress >= 0.5 - 1e-7 ? this.below + 1 : 0
+      this.below = this.armed && s.gap <= closeAt + 1e-7 ? this.below + 1 : 0
     }
     // Dampen small twitches briefly, allowing deliberate sweeps to continue.
     if (this.armed && this.progress > 0.2 && prev) {
@@ -223,7 +229,7 @@ export class Gesture {
         this.closed = true
         this.start = -1
       }
-      if (mode === 'palm' && s.open && this.closed) {
+      if (mode === 'palm' && s.open && s.gap>=releaseAt && this.closed) {
         if (this.start < 0) this.start = stamp
         if (stamp - this.start >= 280) {
           reload = true

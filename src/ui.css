@@ -350,3 +350,17 @@ th {
   margin-top: 0.9cqw;
   font: 1.12cqw Silkscreen;
 }
+.tester .demo {width:30cqw}
+.tester h2 {text-align:center}
+.tester #joint {background:#ff7ca3}
+.tester #thumb {background:#57f2ca}
+.tester .dot{height:1.22cqw;width:1.22cqw;box-shadow:0 0 0 .08cqw #fff}
+.tester .key {display:flex;gap:1.8cqw;justify-content:center}
+.tester .key span:before {content:'';display:inline-block;background:#ffd24e;width:.8cqw;height:.8cqw;margin-right:.45cqw;border-radius:50%}
+.tester .key span:nth-child(2):before{background:#57f2ca}
+.tester .key span:last-child:before{background:#ff7ca3}
+#signal{display:flex;justify-content:space-between;background:#0f1a2f;padding:.45cqw 1cqw;border-radius:.3cqw}
+#n{color:#fff4d7}
+.tester p,.tester .key,#signal{font-size:clamp(14px,1.27cqw,24px)}
+.tester{width:49cqw;gap:.7cqw}
+@media(max-width:1040px){.tester .demo{width:24cqw}.tester{width:56cqw}}

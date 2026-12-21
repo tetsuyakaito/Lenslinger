@@ -1,6 +1,6 @@
 import type { Calibration } from './gesture'
 import type { Reload } from './game'
-export const key = 'lenslinger.hammer.1'
+export const key = 'lenslinger.pinch.1'
 export const defaults = {
   quality: 3,
   level: 1,
@@ -25,7 +25,7 @@ export function read() {
 export const prefs = read()
 export function store() {
   try {
-    localStorage.setItem(key, JSON.stringify({ ...prefs, trigger: 'hammer' }))
+    localStorage.setItem(key, JSON.stringify({ ...prefs, trigger: 'pinch' }))
   } catch {
     /* session settings still work */
   }

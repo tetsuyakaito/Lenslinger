@@ -17,7 +17,7 @@ const pose = (press: number, x = 0.5, open = false, y = 0.4): Sample => ({
   tip: { x, y: 0.5 },
   wrist: { x: 0.4, y },
   bend: 5,
-  gap: 1 - 0.008 * press,
+  gap: .76 - .0072 * press,
   open,
 })
 test('video mirrors exactly once and clamps reach bounds', () => {
@@ -138,7 +138,7 @@ function sequence() {
   ) => g.feed(pose(p, x, open, y), (t += 33), standard, 0, mode, 2)
   return { feed, g }
 }
-test('two steps learn the full travel of two hammer pulls', () => {
+test('two steps learn the full travel of two pinches', () => {
   const c = new Calibrator()
   c.add(pose(0, 0.3))
   assert.ok(!c.ready)
@@ -150,7 +150,7 @@ test('two steps learn the full travel of two hammer pulls', () => {
   assert.equal(c.count, 0)
   for (const p of [100, 100, 0, 0, 100, 100, 0, 0]) c.add(pose(p))
   assert.ok(c.ready)
-  assert.ok(Math.abs(c.finish().downGap - 0.2) < 0.0001)
+  assert.ok(Math.abs(c.finish().downGap - .04) < 0.0001)
 })
 test('single noisy frames neither shoot nor rearm and half travel fires once', () => {
   const { feed } = sequence()
@@ -162,8 +162,8 @@ test('single noisy frames neither shoot nor rearm and half travel fires once', (
     [8, 16],
   )
 })
-test('curl, open palm, tracking loss and repeated timestamps cannot confirm', () => {
-  for (const bad of ['curl', 'palm', 'loss', 'duplicate']) {
+test('curl, tracking loss and repeated timestamps cannot confirm', () => {
+  for (const bad of ['curl','loss','duplicate']) {
     const { g, feed } = sequence()
     feed(0)
     feed(0)
@@ -185,7 +185,7 @@ test('damps tiny movement while pressing and permits deliberate sweeps', () => {
   feed(55, 0.55)
   assert.deepEqual(feed(60, 0.6).aim, mapTip({ x: 0.6, y: 0.5 }, standard, 2))
 })
-test('left and right hammer presses work across wrist roll, scale and aspect ratio', () => {
+test('left and right pinches work across wrist roll, scale and aspect ratio', () => {
   for (const dir of [1, -1])
     for (const a of [0, 30, 45, 60, 100])
       for (const aspect of [4 / 3, 16 / 9]) {
@@ -201,7 +201,7 @@ test('left and right hammer presses work across wrist roll, scale and aspect rat
           const m = Array.from({ length: 21 }, () => point(0, 0))
           m[0] = point(0, 1)
           for (let j = 5; j <= 8; j++) m[j] = point((j - 5) * 0.4, 0)
-          m[4] = point(0, -(1 - p * 0.008))
+          m[12]=point(.3,0);m[4]=point(.3,-(.76-p*.0072))
           return g.feed(observe(m, aspect)!, i * 33, standard, 0.26, 'manual').fire
         })
         assert.deepEqual(samples, [false, false, false, false, true, false])
@@ -277,4 +277,17 @@ test('hit testing honors visible wing and excludes empty sky', () => {
   const b = r.birds[0]
   assert.equal(r.fire(b, () => false)?.points, 0)
   assert.ok(r.fire({ x: b.x - 16, y: b.y - 16 }, () => true)?.points)
+})
+test('pinching the middle tip works while knuckle and thumb are fixed',()=>{
+ const g=new Gesture()
+ const pose=Array.from({length:21},()=>({x:.4,y:.55,z:0}))
+ pose[0].y=.75
+ for(let j=5;j<=8;j++)pose[j].x=.4+(j-5)*.06
+ pose[4].y=.4
+ const trigger=[.6,.6,.6,.42,.42,.42,.6,.6,.42,.42].map((y,i)=>{
+   pose[12].y=y
+   const s=observe(pose,1)!
+   return g.feed(s,33*i,standard,.26,'manual').fire
+ })
+ assert.deepEqual(trigger,[false,false,false,false,true,false,false,false,false,true])
 })

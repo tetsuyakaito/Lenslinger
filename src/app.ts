@@ -82,12 +82,14 @@ type Screen =
   | 'menu'
   | 'select'
   | 'loading'
+  | 'test'
   | 'calibrate'
   | 'error'
   | 'game'
   | 'pause'
   | 'settings'
   | 'results'
+let testing=false, shots=0, flashUntil=0
 let sessionDefaults = false
 let forceCalibration = false
 let videoDelayed = false
@@ -142,6 +144,7 @@ function show(next: Screen, html = '', extra = '') {
   if (next !== 'game') panel.querySelector('button')?.focus({ preventScroll: true })
 }
 function menu() {
+  testing=false
   stopCamera()
   input = 'mouse'
   inSession = false
@@ -151,12 +154,12 @@ function menu() {
   perf = new Metrics()
   show(
     'menu',
-    '<section><div class="eyebrow">Hand-tracked arcade</div><h1 class="title">' +
+    '<section><div class="eyebrow">Thumb + middle finger</div><h1 class="title">' +
       TITLE.slice(0, 4) +
       '<span>' +
       TITLE.slice(4) +
       '</span></h1><div class="stack">' +
-      btn('play', '<i class="triangle"></i>Play', true) +
+      btn('test','Test pinch',true) + btn('play','Play') +
       btn('practice', 'Practice') +
       btn('settings', 'Settings') +
       '</div>' +
@@ -187,8 +190,8 @@ function choose(practice: boolean) {
       '</h2><p>' +
       (practice
         ? 'Try a stationary target first. Switch to moving targets and compare all three reloads.'
-        : 'Aim with a straight index finger. Make a finger gun. Lower your thumb toward your middle knuckle to shoot. Lift to rearm. Or use the mouse to point and click.') +
-      '</p><p>Green arc means ready. Lift your thumb to rearm. Video stays on this device.</p><div class="row">' +
+        : 'Aim with a straight index finger. Touch your thumb and middle fingertip to shoot. Separate them to rearm. Or use the mouse to point and click.') +
+      '</p><p>Green arc means ready. Separate thumb and middle finger to rearm. Video stays on this device.</p><div class="row">' +
       btn('hands', 'Use camera', true) +
       btn('mouse', 'Use mouse') +
       '</div>' +
@@ -223,7 +226,7 @@ function hand(recalibrate = false) {
   input = 'hand'
   show(
     'loading',
-    '<h2>Connecting camera</h2><p>Allow camera access and hold one hand in view. Loading the hand model locally…</p>' +
+    '<h2>Connecting camera</h2><p>Allow camera access. Video stays on this device. Loading hand tracking…</p>' +
       (inSession ? btn('mouse', 'Use mouse instead') : '') +
       chip('menu', 'Back to title'),
   )
@@ -240,25 +243,27 @@ function hand(recalibrate = false) {
         ? null
         : observe(marks, Number.isFinite(aspect) && aspect > 0 ? aspect : 4 / 3)
       if (screen === 'loading') {
-        if (!prefs.cal || recalibrate) {
+        if(testing) showTest()
+        else if (recalibrate) {
           cal = new Calibrator()
           calibrate()
-        } else run()
+        } else {sessionDefaults=!prefs.cal;run()}
       }
-      if (screen === 'calibrate') {
+      if(screen==='test'||screen === 'calibrate') {
         const thumb = el('thumb')
         thumb.hidden = !sample
         const joint = el('joint')
-        joint.hidden = !sample || !cal.stage
+        joint.hidden = !sample || (screen==='calibrate' && !cal.stage)
         if (sample) {
-          joint.style.left = (1 - marks[9].x) * 100 + '%'
-          joint.style.top = marks[9].y * 100 + '%'
+          joint.style.left = (1 - marks[12].x) * 100 + '%'
+          joint.style.top = marks[12].y * 100 + '%'
         } else cal.interrupt()
         if (sample) {
           thumb.style.left = (1 - marks[4].x) * 100 + '%'
           thumb.style.top = marks[4].y * 100 + '%'
         }
-        feedCalibration(sample)
+        if(screen==='test') testPinch(sample, stamp, now)
+        else feedCalibration(sample)
       } else if (screen === 'game') track(sample, stamp, now)
     },
     (reason) => {
@@ -277,6 +282,39 @@ function hand(recalibrate = false) {
   ))
   void cam.start()
 }
+function showTest(){
+  shots=0
+  flashUntil=0
+  show('test',
+    '<h2>Test pinch</h2><p>Point your index finger to aim. Fold your middle finger in to touch your thumb, then separate them.</p>'+
+    '<div id="guide" class="demo"><canvas id="preview" width="480" height="360"></canvas>'+
+    '<i id="tip" class="dot" hidden></i><i id="thumb" class="dot" hidden></i><i id="joint" class="dot" hidden></i></div>'+
+    '<div class="key"><span>Index</span><span>Thumb</span><span>Middle</span></div>'+
+    '<div id="signal"><b id="state">Looking for hand</b><b id="n">0 shots</b></div>'+
+    '<div class="row">'+btn('startLive','Play',true)+btn('tryLive','Practice')+'</div>'+
+    '<div class="row">'+chip('clear','Reset count')+chip('menu','Stop camera')+'</div>', 'cameraSetup tester')
+}
+function testPinch(s:Sample|null,stamp:number,now:number){
+  const tip=el('tip'),state=el('state')
+  tip.hidden=!s
+  if(!s){
+    gesture.reset()
+    state.textContent=videoDelayed?'Video delayed':'Show your whole hand'
+    state.style.color='#ffcc68'
+    return
+  }
+  tip.style.left=(1-s.tip.x)*100+'%'
+  tip.style.top=s.tip.y*100+'%'
+  const event=gesture.feed(s,stamp,prefs.cal??standard,prefs.smoothing/100,'manual',prefs.lift)
+  if(event.fire){
+    shots++
+    flashUntil=now+240
+    audio.shot(true)
+    el('n').textContent=shots+(shots===1?' shot':' shots')
+  }
+  state.style.color=gesture.armed?'#71f5c0':'#ffcc68'
+  state.textContent=now<flashUntil?'Shot!':s.bend>=65?'Point your index':gesture.armed?'Ready · Pinch now':'Separate fingertips'
+}
 function calibrate() {
   show(
     'calibrate',
@@ -285,7 +323,7 @@ function calibrate() {
       '/2</h2><p>' +
       [
         'Move the yellow index dot left and right, then up and down. Cover your comfortable range.',
-        'Finger gun · Point your index, tuck the other fingers and raise your thumb. Lower it to the pink dot and lift twice.',
+        'Point your index finger. Hold the green and pink dots apart. Pinch your thumb and middle fingertip together twice.',
       ][cal.stage] +
       '</p><div class="demo" id="guide"><canvas id="preview" width="400" height="300"></canvas><div id="reach" hidden></div><i class="dot" id="tip" hidden></i><i class="dot" id="joint" hidden style="background:#ff7ca3"></i><i class="dot" id="thumb" hidden style="background:#57f2ca"></i></div><p id="progress">Looking for a hand…</p><div class="row">' +
       (inSession ? btn('mouse', 'Use mouse') : '') +
@@ -580,6 +618,22 @@ document.addEventListener('click', (event) => {
       node.textContent = prefs.mute ? 'Sound off' : 'Sound on'
       store()
       break
+    case 'test':
+      testing=true
+      hand()
+      break
+    case 'clear':
+      shots=0
+      flashUntil=0
+      el('n').textContent='0 shots'
+      break
+    case 'startLive':
+    case 'tryLive':
+      testing=false
+      choose(action==='tryLive')
+      sessionDefaults=!prefs.cal
+      run()
+      break
     case 'play':
     case 'practice':
       choose(action === 'practice')
@@ -613,6 +667,7 @@ document.addEventListener('click', (event) => {
       hand(true)
       break
     case 'mouse':
+      testing=false
       mouse()
       break
     case 'menu':
@@ -674,6 +729,7 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     if (screen === 'game') pause()
+    else if(screen==='test')menu()
     void audio.ctx?.suspend()
   } else if (audio.ctx) void audio.ctx.resume()
 })
@@ -704,7 +760,7 @@ class Meadow extends Phaser.Scene {
     menu()
   }
   update(_time: number, ms: number) {
-    if (screen === 'calibrate' && camera && camera.video.readyState >= 2) {
+    if ((screen === 'calibrate'||screen==='test') && camera && camera.video.readyState >= 2) {
       const preview = el('preview') as HTMLCanvasElement
       preview.getContext('2d')?.drawImage(camera.video, 0, 0, preview.width, preview.height)
     }
