@@ -1,6 +1,6 @@
 import type { Calibration } from './gesture'
 import type { Reload } from './game'
-export const key = 'lenslinger.pinch.1'
+export const key = 'lenslinger.curl.1'
 export const defaults = {
   quality: 3,
   level: 1,
@@ -8,7 +8,7 @@ export const defaults = {
   mute: false,
   reduce: false,
   smoothing: 26,
-  lift: 2,
+  lift: 5,
   diag: false,
   mode: 'manual' as Reload,
   cal: null as Calibration | null,
@@ -16,7 +16,9 @@ export const defaults = {
 export function read() {
   try {
     const data = JSON.parse(localStorage.getItem(key) || '{}')
-    if (!(data.cal?.openGap > 0)) data.cal = null
+    if (!(data.cal?.restCurl >= 0 && data.cal.restCurl <= .25 &&
+      data.cal.fullCurl >= .45 && data.cal.fullCurl <= 1 &&
+      data.cal.fullCurl - data.cal.restCurl >= .34)) data.cal = null
     return { ...defaults, ...data } as typeof defaults
   } catch {
     return { ...defaults }
@@ -25,7 +27,7 @@ export function read() {
 export const prefs = read()
 export function store() {
   try {
-    localStorage.setItem(key, JSON.stringify({ ...prefs, trigger: 'pinch' }))
+    localStorage.setItem(key, JSON.stringify({ ...prefs, trigger: 'curl' }))
   } catch {
     /* session settings still work */
   }

@@ -5,16 +5,16 @@ export type Calibration = {
   right: number
   top: number
   bottom: number
-  openGap: number
-  downGap: number
+  restCurl: number
+  fullCurl: number
 }
 export const standard: Calibration = {
   left: 0.18,
   right: 0.82,
   top: 0.18,
   bottom: 0.82,
-  openGap: .76,
-  downGap: .04,
+  restCurl: 0,
+  fullCurl: 1,
 }
 export function mapTip(p: Point, c: Calibration, lift = 0): Point {
   const y = clamp((p.y - c.top) / (c.bottom - c.top))
@@ -44,7 +44,7 @@ export function bend(m: Mark[], i: number, aspect = 4 / 3) {
     Math.PI
   )
 }
-export type Sample = { tip: Point; wrist: Point; bend: number; gap: number; open: boolean }
+export type Sample = { tip: Point; wrist: Point; indexExtended: boolean; curl: number | null; open: boolean }
 export function observe(m: Mark[], aspect: number): Sample | null {
   if (
     m.length !== 21 ||
@@ -52,32 +52,38 @@ export function observe(m: Mark[], aspect: number): Sample | null {
     Math.hypot(m[0].x - m[9].x, m[0].y - m[9].y) < 0.045
   )
     return null
-  // Thumb tip to middle fingertip in palm units, independent of in-plane roll.
+  // Landmarks use image-width units for depth. Use those units for all three axes.
   const dist = (a: Mark, b: Mark) => Math.hypot(a.x - b.x, (a.y - b.y) / aspect, a.z - b.z)
   const length = dist(m[0], m[9])
   if (length < 0.035 || !Number.isFinite(length)) return null
+  // Only the middle finger controls firing. Require both a joint bend and
+  // shortening toward the wrist. A straight finger pivoting at the knuckle
+  // must not fire. Normalize by finger length for hand size and camera distance.
+  const segments = [9, 10, 11].map(i => dist(m[i], m[i + 1]))
+  const path = segments[0] + segments[1] + segments[2]
+  const valid = segments.every(n => n > .045 * length) && path > .4 * length && path < 1.8 * length
+  const flex = clamp((bend(m, 9, aspect) - 15) / 110)
+  const towardPalm = clamp((length + path - dist(m[0], m[12])) / Math.max(.0001, .78 * path))
   return {
-    // Depth is noisier than the image coordinates when the tips overlap.
-    gap: Math.hypot(m[4].x-m[12].x,(m[4].y-m[12].y)/aspect,.35*(m[4].z-m[12].z))/length,
+    curl: valid ? Math.min(flex, towardPalm) : null,
     tip: m[8],
     wrist: m[0],
-    bend: bend(m, 5, aspect),
+    indexExtended: bend(m, 5, aspect) < 65, // Used only for reload gestures.
     open: [9, 13, 17].every((i) => bend(m, i, aspect) < 30),
   }
 }
 const median = (values: number[]) =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0
-const pointing = (s: Sample) => s.bend < 65
 export class Calibrator {
   stage = 0
   box = { left: 1, right: 0, top: 1, bottom: 0 }
-  raised: number[] = []
-  lows: number[] = []
+  rest: number[] = []
+  peaks: number[] = []
   private recent: number[] = []
-  private low = Infinity
-  hint = 'Separate thumb and middle finger'
+  private peak = 0
+  hint = 'Straighten your middle finger'
   get count() {
-    return this.lows.length
+    return this.peaks.length
   }
   get coverage() {
     return {
@@ -92,7 +98,7 @@ export class Calibrator {
   }
   interrupt() {
     this.recent = []
-    this.low = Infinity
+    this.peak = 0
   }
   add(s: Sample) {
     if (!this.stage) {
@@ -106,35 +112,35 @@ export class Calibrator {
       return
     }
     if (this.ready) return
-    if (!pointing(s)) {
-      this.hint = 'Point your index finger'
+    if (s.curl === null) {
+      this.hint = 'Show your middle finger and wrist'
       this.interrupt()
       return
     }
-    if (this.raised.length < 6) {
-      if (s.gap >= 0.5) this.raised.push(s.gap)
-      this.hint = 'Hold fingertips apart · ' + this.raised.length + '/6 samples'
-      if (this.raised.length < 6) return
+    if (this.rest.length < 6) {
+      if (s.curl <= .25) this.rest.push(s.curl)
+      else this.rest = []
+      this.hint = 'Keep middle finger straight · ' + this.rest.length + '/6 samples'
+      if (this.rest.length < 6) return
     }
-    const top = median(this.raised)
-    this.recent.push(s.gap)
+    this.recent.push(s.curl)
     if (this.recent.length > 3) this.recent.shift()
-    const gap = median(this.recent)
-    if (gap <= Math.min(.45,top * .7)) this.low = Math.min(this.low, gap)
-    if (Number.isFinite(this.low) && gap >= top * 0.76) {
-      this.lows.push(this.low)
-      this.low = Infinity
+    if (this.recent.length < 3) return
+    const curl = median(this.recent)
+    const rest = median(this.rest)
+    if (curl >= Math.max(.45, rest + .35)) this.peak = Math.max(this.peak, curl)
+    if (this.peak && curl <= rest + .13) {
+      this.peaks.push(this.peak)
+      this.peak = 0
     }
-    this.hint =
-      this.count +
-      '/2 · ' +
-      (Number.isFinite(this.low) ? 'Separate fingertips' : 'Pinch thumb and middle fingertip')
+    this.hint = this.count + '/2 · ' +
+      (this.peak ? 'Straighten middle finger' : 'Curl middle finger into palm')
   }
   finish(): Calibration {
     return {
       ...this.box,
-      openGap: median(this.raised),
-      downGap: this.lows.reduce((a, b) => a + b, 0) / Math.max(1, this.count),
+      restCurl: median(this.rest),
+      fullCurl: this.peaks.reduce((a, b) => a + b, 0) / Math.max(1, this.count),
     }
   }
 }
@@ -185,22 +191,22 @@ export class Gesture {
     this.lastSample = stamp
     const prev = this.last
     let aim = this.point(s, stamp, c, smoothing, lift)
-    const extended = s.bend < 65
     let fire = false,
       reload = false
-    // Preserve halfway travel but constrain distances to a comfortable pinch.
-    const closeAt = clamp((c.openGap+c.downGap)/2,.22,.45)
-    const releaseAt = clamp(.8*c.openGap+.2*c.downGap,closeAt+.15,.69)
-    this.progress = s.gap>=closeAt
-      ? .5*clamp(1-(s.gap-closeAt)*.6/(releaseAt-closeAt))
-      : .5+.5*clamp(1-s.gap/closeAt)
-    if (!pointing(s)) {
+    const travel = c.fullCurl - c.restCurl
+    const closeAt = Math.max(.33, c.restCurl + .5 * travel)
+    const releaseAt = c.restCurl + .2 * travel
+    if (s.curl === null) {
+      // An obscured joint must not interrupt aim or count as a press.
       this.armed = false
-      this.above = this.below = 0
+      this.above = this.below = this.progress = 0
     } else {
-      this.above = s.gap >= releaseAt - 1e-7 ? this.above + 1 : 0
+      this.progress = s.curl < closeAt
+        ? .5 * clamp((s.curl - c.restCurl) / (closeAt - c.restCurl))
+        : .5 + .5 * clamp((s.curl - closeAt) / (c.fullCurl - closeAt))
+      this.above = s.curl <= releaseAt ? this.above + 1 : 0
       if (this.above >= 2) this.armed = true
-      this.below = this.armed && s.gap <= closeAt + 1e-7 ? this.below + 1 : 0
+      this.below = this.armed && s.curl >= closeAt ? this.below + 1 : 0
     }
     // Dampen small twitches briefly, allowing deliberate sweeps to continue.
     if (this.armed && this.progress > 0.2 && prev) {
@@ -224,12 +230,12 @@ export class Gesture {
       this.origin = null
     }
     // Require a separate deliberate action after returning to a pointing pose.
-    if (stamp - this.lastFire > 380 && extended) {
+    if (stamp - this.lastFire > 380 && s.indexExtended) {
       if (!s.open) {
         this.closed = true
         this.start = -1
       }
-      if (mode === 'palm' && s.open && s.gap>=releaseAt && this.closed) {
+      if (mode === 'palm' && s.open && s.curl !== null && s.curl <= releaseAt && this.closed) {
         if (this.start < 0) this.start = stamp
         if (stamp - this.start >= 280) {
           reload = true
