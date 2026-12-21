@@ -447,3 +447,74 @@ test('new settings preserve a calibrated 90-degree rest and height without loadi
     Object.defineProperty(globalThis, 'localStorage', {configurable:true,value:prev})
   }
 })
+
+// Approximate the dot spacing in the two Test curl screenshots. The hidden
+// knuckles are synthetic. The index points toward the lens, not up the image.
+function frontPose(pulled: boolean, mirror = 1, scale = 1, roll = 0, aspect = 4 / 3) {
+  const point = (x: number, y: number) => ({
+    x: .5 + scale * (mirror * x * Math.cos(roll) - y * Math.sin(roll)) / 708,
+    y: .5 + scale * aspect * (mirror * x * Math.sin(roll) + y * Math.cos(roll)) / 708,
+    z: 0,
+  })
+  const m = Array.from({length: 21}, () => point(0, 0))
+  m[0] = pulled ? point(-22,22) : point(-28,23)
+  m[9] = pulled ? point(22,-22) : point(28,-23)
+  m[10] = pulled ? point(92,-22) : point(84,-22)
+  m[11] = pulled ? point(64,-17) : point(108,-22)
+  m[12] = pulled ? point(34,-12) : point(127,-22)
+  for (let i = 0; i < 4; i++) m[5+i] = pulled
+    ? point(2 + 8*i, -37 - 5*i) : point(11 + 17*i, -55 - 11*i)
+  return m
+}
+test('front-facing trigger fires once, stays down and rearms at the pictured rest', () => {
+  for (const mirror of [-1,1]) for (const roll of [0,.7,1.4]) for (const aspect of [4/3,16/9]) {
+    const g = new Gesture()
+    const shots: number[] = []
+    for (const [i,down] of [1,1,0,0,1,0,0,1,1,1,1,1,0,1,1,0,0,1,1].entries()) {
+      const s = observe(frontPose(!!down,mirror,.9+i*.02,roll,aspect),aspect)!
+      if (g.feed(s,33*i,standard,.26,'manual').fire) shots.push(i)
+      if (i === 3) assert.ok(g.armed)
+    }
+    assert.deepEqual(shots,[8,18])
+  }
+})
+test('front-facing calibration learns two pulls from a shallow index angle', () => {
+  const c = new Calibrator()
+  c.stage = 1
+  for (const down of [0,0,0,0,0,0,0,0,1,1,0,0,1,1,0,0])
+    c.add(observe(frontPose(!!down),4/3)!)
+  assert.ok(c.ready)
+  assert.ok(c.finish().fullCurl >= .5)
+})
+test('no front-facing shot on reacquisition, collapsed joints or a straight finger', () => {
+  for (const bad of ['lost','joint','straight']) {
+    const g = new Gesture()
+    for (let i=0; i<7; i++) {
+      const m = frontPose(i >= 2)
+      if (i === 2 && bad === 'lost') g.reset()
+      if (i >= 2 && bad === 'joint') m[11] = m[10]
+      if (i >= 2 && bad === 'straight') {
+        m[10] = { x:.52, y:.48, z:-.09 }
+        m[11] = { x:.51, y:.49, z:-.14 }
+        m[12] = { x:.5, y:.5, z:-.18 }
+      }
+      assert.equal(g.feed(observe(m,4/3)!,i*33,standard,0,'manual').fire,false)
+    }
+  }
+})
+
+test('turning a fixed bent hand toward the camera cannot pull the trigger', () => {
+  const g = new Gesture()
+  for (let i = 0; i < 8; i++) {
+    const m = hand(120)
+    m[8].z = -.18
+    const a = i < 3 ? 0 : Math.PI / 4
+    for (const p of m) {
+      const y = p.y - .5, z = p.z
+      p.y = .5 + y * Math.cos(a) - z * Math.sin(a)
+      p.z = y * Math.sin(a) + z * Math.cos(a)
+    }
+    assert.equal(g.feed(observe(m,1)!,i*33,standard,0,'manual').fire,false)
+    if (i === 2) assert.ok(g.armed)
+  }
+})

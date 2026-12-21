@@ -45,6 +45,8 @@ export type Sample = {
   palmTravel: number
   angle: number | null
   curl: number | null
+  // In a front view the index angle can stay small even on a full pull.
+  front?: { gap: number; flex: number; squeeze: number; angleCurl: number }
   open: boolean
 }
 export function observe(m: Mark[], aspect: number): Sample | null {
@@ -62,7 +64,7 @@ export function observe(m: Mark[], aspect: number): Sample | null {
   // beyond the middle finger's first joint, whether the base is bent or not.
   const segments = [9, 10, 11].map(i => dist(m[i], m[i + 1]))
   const path = segments[0] + segments[1] + segments[2]
-  const valid = segments.every(n => n > .045 * length) && path > .4 * length && path < 1.8 * length &&
+  const joints = segments.every(n => n > .045 * length) && path > .4 * length &&
     dist(m[5], m[8]) > .15 * length && dist(m[10], m[12]) > .08 * length
   const angle = angleBetween(m, 5, 8, 10, 12, aspect)
   // Rest around 90 degrees. Require independent evidence of middle finger
@@ -70,16 +72,27 @@ export function observe(m: Mark[], aspect: number): Sample | null {
   const palmAngle = angleBetween(m, 0, 9, 10, 12, aspect)
   const flex = bend(m, 9, aspect)
   const palmTravel = (length + path - dist(m[0], m[12])) / Math.max(.0001, path)
-  const curl = clamp(Math.min(
+  const angleCurl = path < 1.8 * length ? clamp(Math.min(
     (angle - 90) / 60,
     (palmAngle - 90) / 32,
     (flex - 10) / 35,
     palmTravel / .78,
-  ))
+  )) : 0
+  // Use the same tip and palm centre as the green and pink preview dots.
+  // Perspective can shorten the visible palm and inflate the path/length
+  // ratio. Scale the gap by the first middle-finger bone instead, and
+  // require a real bend so pointing a straight finger at the lens is safe.
+  const gap = Math.hypot(
+    m[12].x - (m[0].x + m[9].x) / 2,
+    (m[12].y - (m[0].y + m[9].y) / 2) / aspect,
+  ) / Math.max(segments[0], .5 * length)
+  const squeeze = clamp(Math.min((1.2 - gap) / .8, (flex - 30) / 70))
+  const valid = joints && path < 2.5 * length
   return {
     palmTravel,
     angle: valid ? angle : null,
-    curl: valid ? curl : null,
+    curl: valid ? Math.max(angleCurl, squeeze) : null,
+    front: valid ? { gap, flex, squeeze, angleCurl } : undefined,
     tip: m[8],
     wrist: m[0],
     indexExtended: bend(m, 5, aspect) < 65, // Used only for reload gestures.
@@ -116,7 +129,7 @@ export class Calibrator {
   peaks: number[] = []
   private recent: number[] = []
   private peak = 0
-  hint = 'Rest middle finger at 90°'
+  hint = 'Relax your middle finger'
   get count() {
     return this.peaks.length
   }
@@ -149,14 +162,14 @@ export class Calibrator {
     }
     if (this.ready) return
     if (s.curl === null) {
-      this.hint = 'Show your middle finger and wrist'
+      this.hint = 'Tracking unclear · turn wrist slightly'
       this.interrupt()
       return
     }
     if (this.rest.length < 6) {
-      if (s.angle !== null && s.angle >= 60 && s.angle <= 115 && s.curl <= .42) this.rest.push(s.curl)
+      if (s.angle !== null && s.angle <= 115 && s.curl <= .42) this.rest.push(s.curl)
       else this.rest = []
-      this.hint = 'Rest near 90° · ' + this.rest.length + '/6 samples'
+      this.hint = 'Hold at rest · ' + this.rest.length + '/6 samples'
       if (this.rest.length < 6) return
     }
     this.recent.push(s.curl)
@@ -170,7 +183,7 @@ export class Calibrator {
       this.peak = 0
     }
     this.hint = this.count + '/2 · ' +
-      (this.peak ? 'Return to 90°' : 'Curl middle finger into palm')
+      (this.peak ? 'Release the trigger' : 'Curl middle finger into palm')
   }
   finish(): Calibration {
     return {
@@ -195,6 +208,7 @@ export class Gesture {
   private above = 0
   private below = 0
   private restTravel = 0
+  private restFront?: Sample['front']
   progress = 0
   private anchor: Point | null = null
   private anchorAt = 0
@@ -246,10 +260,15 @@ export class Gesture {
       if (this.above >= 2) {
         this.armed = true
         this.restTravel = s.palmTravel
+        this.restFront = s.front
       }
-      // Aiming can change the angle between fingers. Check that the middle
-      // fingertip itself moved inward by at least 5% of the finger length.
-      const pulled = s.curl >= closeAt && s.palmTravel - this.restTravel >= .05
+      // The angle path needs wrist-relative movement. The front view
+      // instead needs visible travel toward the palm since the last rest.
+      const angularPull = (s.front?.angleCurl ?? s.curl) >= closeAt && s.palmTravel - this.restTravel >= .05
+      // A wrist turn can shrink the projected gap without bending the finger.
+      const frontPull = s.front && this.restFront && s.front.squeeze >= closeAt &&
+        this.restFront.gap - s.front.gap >= .2 && s.front.flex - this.restFront.flex >= 15
+      const pulled = angularPull || frontPull
       this.below = this.armed && pulled ? this.below + 1 : 0
     }
     // Dampen small twitches briefly, allowing deliberate sweeps to continue.

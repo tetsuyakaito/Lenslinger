@@ -157,7 +157,7 @@ function menu() {
   perf = new Metrics()
   show(
     'menu',
-    '<section><div class="eyebrow">90° middle finger rest</div><h1 class="title">' +
+    '<section><div class="eyebrow">Middle finger trigger</div><h1 class="title">' +
       TITLE.slice(0, 4) +
       '<span>' +
       TITLE.slice(4) +
@@ -194,7 +194,7 @@ function choose(practice: boolean) {
       (practice
         ? 'Try a stationary target first. Switch to moving targets and compare all three reloads.'
         : 'Aim with your index finger. Curl your middle finger toward your palm to shoot. Or use the mouse to point and click.') +
-      '</p><p>Rest your middle finger at 90° to your index for the green ready arc. Hold C to align aim height. Fine-tune with ↑ and ↓.</p><div class="row">' +
+      '</p><p>Relax your middle finger until the arc turns green. Hold C to align aim height. Fine-tune with ↑ and ↓.</p><div class="row">' +
       btn('hands', 'Use camera', true) +
       btn('mouse', 'Use mouse') +
       '</div>' +
@@ -286,7 +286,7 @@ function showTest(){
   shots=0
   flashUntil=0
   show('test',
-    '<h2>Test curl</h2><p>Point with your index. Rest your middle finger at about 90° to it. Curl farther into your palm to shoot, then return to 90°.</p>'+
+    '<h2>Test curl</h2><p>Aim with your index. Pull your middle finger toward your palm to fire once. Return to your resting pose to rearm.</p>'+
     '<div id="guide" class="demo"><canvas id="preview" width="480" height="360"></canvas>'+
     '<i id="tip" class="dot" hidden></i><i id="middle" class="dot" hidden></i><i id="palm" class="dot" hidden></i></div>'+
     '<div class="key"><span>Index</span><span>Middle</span><span>Palm</span></div>'+
@@ -313,8 +313,8 @@ function testCurl(s:Sample|null,stamp:number,now:number){
     el('n').textContent=shots+(shots===1?' shot':' shots')
   }
   state.style.color=gesture.armed?'#71f5c0':'#ffcc68'
-  const label = now < flashUntil ? 'Shot!' : gesture.armed ? 'Ready · Curl to fire' : 'Return to 90°'
-  state.textContent = s.angle === null ? 'Show both fingers' : Math.round(s.angle) + '° · ' + label
+  const label = now < flashUntil ? 'Shot!' : gesture.armed ? 'Ready · Curl to fire' : 'Release to rearm'
+  state.textContent = s.curl === null ? 'Tracking unclear · tilt wrist' : label + ' · ' + Math.round(gesture.progress * 100) + '%'
 }
 function calibrate() {
   show(
@@ -324,7 +324,7 @@ function calibrate() {
       '/2</h2><p>' +
       [
         'Move the yellow index dot left and right, then up and down. Cover your comfortable range.',
-        'Point with your index and rest your middle finger at about 90° to it. Curl farther into your palm and return to 90° twice.',
+        'Point with your index. Hold your middle finger at rest, then pull it toward your palm and release twice.',
       ][cal.stage] +
       '</p><div class="demo" id="guide"><canvas id="preview" width="400" height="300"></canvas><div id="reach" hidden></div><i class="dot" id="tip" hidden></i><i class="dot" id="palm" hidden style="background:#ff7ca3"></i><i class="dot" id="middle" hidden style="background:#57f2ca"></i></div><p id="progress">Looking for a hand…</p><div class="row">' +
       (inSession ? btn('mouse', 'Use mouse') : '') +
@@ -360,7 +360,7 @@ function feedCalibration(s: Sample | null) {
       ? 'Ready. Continue when comfortable.'
       : [
           'Horizontal ' + cal.coverage.width + '% · Vertical ' + cal.coverage.height + '%',
-          (s.angle === null ? '' : Math.round(s.angle) + '° · ') + cal.hint,
+          cal.hint,
         ][cal.stage]
   } else
     el('progress').textContent = videoDelayed

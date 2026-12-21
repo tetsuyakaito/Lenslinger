@@ -4,8 +4,9 @@ Continue the existing game from the root of this repository. The current version
 
 ## Current controls and priorities
 
-- Aim with index fingertip landmark 8. The middle finger rests about 90° from the index. Curl it farther toward the palm to fire once, then return to roughly 90° to rearm. The thumb has no trigger role. Preserve mouse mode.
-- The latest feedback was low aim and needing to straighten the middle finger to rearm. The current implementation adds 9% default lift, centre alignment by holding C, arrow-key adjustments, an angle readout and two-frame confirmation. Real camera results are still pending. Start by asking for feedback from Test curl and Practice before tuning thresholds again.
+- Aim with index fingertip landmark 8. The owner showed a relaxed middle finger reaching out from the palm, then a trigger pull toward the palm. Fire once and rearm on returning to that natural rest. The thumb has no trigger role. Preserve mouse mode.
+- When pointing toward the camera the resting angle can read about 32°. Keep both the Curl90 angle check and the front view check for inward fingertip movement with increased bend. Test curl shows pull progress. Both pulling and releasing need two frames. The screenshot replay is separate from live webcam feedback. Check Test curl and Practice with the owner before further tuning.
+- Aim still has 9% default lift, centre alignment by holding C and arrow-key adjustments.
 - Watch for accidental shots on hand reacquisition, missed shots with a rotated wrist, crosshair drift during a pull, first-run tracking and recalibration. Check both arms of the trigger cycle and both hands. Preserve the current working version when experimenting.
 - Keep live play and webcam testing in the owner's local Brave browser on Linux. Bind development servers to 127.0.0.1. Keep camera frames local. Do not launch a cloud browser or deploy the game for a local test.
 - Preserve the playful fox, countryside birds and pixel scenes. Show the owner samples before finalizing new artwork. Keep reload trials selectable until the owner chooses. Avoid unrelated features during control fixes.
