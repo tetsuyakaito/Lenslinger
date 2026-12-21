@@ -29,7 +29,7 @@ try {
        for(let i=5;i<=8;i++)marks[i].x=x-(8-i)*.06
        if(open)for(const j of [9,13,17])for(let k=1;k<=3;k++)marks[j+k].y=y-k*.035
        const delta=.14*(1-press)
-       marks[4]={x:x-delta,y:y-delta,z:0}
+       marks[4]={x:x-.18,y:y-delta,z:0}
        if(!this.closed) {
          window.framesRead++
          this.onmessage({data:{marks:missing?[]:marks,stamp:data.stamp-age,cost:1}})
@@ -52,9 +52,10 @@ try {
    await pose({x:.7,y:.7})
    await pose({age:0})
    console.log(await report());await go('next')
-   await pose({x:.5,y:.5},10);await go('next')
-   for(let i=0;i<3;i++){await pose({press:.6});await pose({press:0})}
+   await pose({x:.5,y:.5},10)
+   for(let i=0;i<2;i++){await pose({press:.9},4);await pose({press:0},4)}
    console.log(await report())
+   await p.screenshot({path:'.capture/hammer.png'})
    await pose({open:true})
    await go('next')
    await p.waitForSelector('#score')
@@ -73,12 +74,13 @@ try {
    await pose({x:.55,y:.54},5)
    await crosshair(180,157)
    await p.waitForFunction(()=>!document.querySelector('#notice').textContent)
-   await pose({open:false,press:0});await pose({press:.49})
+   await pose({open:false,press:0});await pose({press:.441})
    assert.equal(await p.locator('.ammo .off').count(),0)
-   await pose({press:.50});assert.equal(await p.locator('.ammo .off').count(),1)
+   await p.screenshot({path:'.capture/armed.png'})
+   await pose({press:.45},4);assert.equal(await p.locator('.ammo .off').count(),1)
    await pose({press:0})
    console.log('moving reticle, open-palm countdown and live thumb shots passed')
-   await go('pause');await go('settings');await go('reset')
+   await go('pause');await p.screenshot({path:'.capture/stats.png'});await go('settings');await go('reset')
    await p.waitForSelector('#guide')
    await pose({x:.65,y:.7})
    await go('restartCal');await pose({x:.5,y:.5},4)
@@ -88,8 +90,8 @@ try {
    await go('settings');await go('reset')
    await p.waitForSelector('#guide')
    await pose({x:.3,y:.28});await pose({x:.7,y:.72})
-   await go('next');await pose({x:.5,y:.5},10);await go('next')
-   for(let i=0;i<3;i++){await pose({press:.6});await pose({press:0})}
+   await go('next');await pose({x:.5,y:.5},10)
+   for(let i=0;i<2;i++){await pose({press:.9},4);await pose({press:0},4)}
    await go('next')
    await p.waitForSelector('#lift')
    assert.equal(await p.evaluate(()=>document.querySelectorAll('video').length),0)

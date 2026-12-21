@@ -13,7 +13,7 @@ import {
   type Reload,
 } from './game'
 import { themes, themeAt } from './themes'
-import { Painter } from './art'
+import { Painter, hitsBird } from './art'
 import { bar, stats } from './hud'
 import { Camera } from './camera'
 import { Calibrator, Gesture, Tracking, standard, observe, type Sample } from './gesture'
@@ -30,6 +30,41 @@ const world = el('world'),
 const params = new URLSearchParams(location.search)
 let theme = themeAt(params.get('art')),
   art = new Painter(theme)
+const bestKey = 'lenslinger.hammer.records.1'
+const best = { score: 0, peak: 0 }
+try {
+  const saved = JSON.parse(localStorage.getItem(bestKey) || '{}')
+  for (const k of ['score', 'peak'] as const)
+    if (Number.isSafeInteger(saved[k]) && saved[k] > 0) best[k] = saved[k]
+} catch {}
+function saveBest() {
+  if (round.practice || (round.score <= best.score && round.peak <= best.peak)) return
+  best.score = Math.max(round.score, best.score)
+  best.peak = Math.max(round.peak, best.peak)
+  try {
+    localStorage.setItem(bestKey, JSON.stringify(best))
+  } catch {}
+}
+function sessionStats() {
+  const elapsed = Math.floor(round.time)
+  const duration = Math.floor(elapsed / 60) + 'm ' + (elapsed % 60) + 's'
+  const item = (name: string, value: number | string) =>
+    '<div><small>' + name + '</small><strong>' + value + '</strong></div>'
+  return (
+    '<section class="session">' +
+    item(round.practice ? 'Practice' : 'Score', round.score) +
+    item('Hits / shots', round.hits + ' / ' + round.shots) +
+    item('Accuracy', round.accuracy + '%') +
+    item('Top streak', round.peak) +
+    item('Golden', round.gold) +
+    item('Played', duration) +
+    '</section><p class="records">Best score ' +
+    best.score +
+    '　·　Best streak ' +
+    best.peak +
+    '</p>'
+  )
+}
 const audio = new Sound(),
   gesture = new Gesture()
 let camera: Camera | undefined,
@@ -76,7 +111,13 @@ const options = (labels: string[], selected: number) =>
   labels
     .map(
       (label, i) =>
-        '<option value="' + i + '" ' + (selected === i ? 'selected' : '') + '>' + label + '</option>',
+        '<option value="' +
+        i +
+        '" ' +
+        (selected === i ? 'selected' : '') +
+        '>' +
+        label +
+        '</option>',
     )
     .join('')
 const message = (s: string) => {
@@ -118,7 +159,15 @@ function menu() {
       btn('play', '<i class="triangle"></i>Play', true) +
       btn('practice', 'Practice') +
       btn('settings', 'Settings') +
-      '</div></section><div class="menuFooter">' +
+      '</div>' +
+      (best.score
+        ? '<span class="bestTitle">BEST ' +
+          String(best.score).padStart(6, '0') +
+          ' · STREAK ' +
+          best.peak +
+          '</span>'
+        : '') +
+      '</section><div class="menuFooter">' +
       chip('scene', 'Scene ' + theme.id + ' · ' + theme.name + ' ›') +
       chip('mute', prefs.mute ? 'Sound off' : 'Sound on') +
       '</div>',
@@ -138,8 +187,8 @@ function choose(practice: boolean) {
       '</h2><p>' +
       (practice
         ? 'Try a stationary target first. Switch to moving targets and compare all three reloads.'
-        : 'Aim with a straight index finger. Close half the gap between your thumb and index fingertip to shoot. Lift to rearm. Or use the mouse to point and click.') +
-      '</p><p>Hand mode uses video only. Frames stay on this device. Mouse mode needs no camera.</p><div class="row">' +
+        : 'Aim with a straight index finger. Make a finger gun. Lower your thumb toward your middle knuckle to shoot. Lift to rearm. Or use the mouse to point and click.') +
+      '</p><p>Green arc means ready. Lift your thumb to rearm. Video stays on this device.</p><div class="row">' +
       btn('hands', 'Use camera', true) +
       btn('mouse', 'Use mouse') +
       '</div>' +
@@ -187,7 +236,9 @@ function hand(recalibrate = false) {
       // Slow model startup should not discard all landmarks on modest PCs.
       videoDelayed = now - stamp > 1200
       const aspect = cam.video.videoWidth / cam.video.videoHeight
-      const sample = videoDelayed ? null : observe(marks, Number.isFinite(aspect) && aspect > 0 ? aspect : 4/3)
+      const sample = videoDelayed
+        ? null
+        : observe(marks, Number.isFinite(aspect) && aspect > 0 ? aspect : 4 / 3)
       if (screen === 'loading') {
         if (!prefs.cal || recalibrate) {
           cal = new Calibrator()
@@ -197,13 +248,18 @@ function hand(recalibrate = false) {
       if (screen === 'calibrate') {
         const thumb = el('thumb')
         thumb.hidden = !sample
+        const joint = el('joint')
+        joint.hidden = !sample || !cal.stage
+        if (sample) {
+          joint.style.left = (1 - marks[9].x) * 100 + '%'
+          joint.style.top = marks[9].y * 100 + '%'
+        } else cal.interrupt()
         if (sample) {
           thumb.style.left = (1 - marks[4].x) * 100 + '%'
           thumb.style.top = marks[4].y * 100 + '%'
         }
         feedCalibration(sample)
-      }
-      else if (screen === 'game') track(sample, stamp, now)
+      } else if (screen === 'game') track(sample, stamp, now)
     },
     (reason) => {
       if (camera !== cam) return
@@ -226,19 +282,19 @@ function calibrate() {
     'calibrate',
     '<h2>Calibrate · ' +
       (1 + cal.stage) +
-      '/3</h2><p>' +
+      '/2</h2><p>' +
       [
-        'Move the yellow index dot left and right, then up and down. Fill both meters.',
-        'Point sideways with your index straight, thumb UP and other fingers tucked. Hold steady.',
-        'Keep your index straight. Move your thumb halfway toward its tip, then lift it. Repeat three times.',
+        'Move the yellow index dot left and right, then up and down. Cover your comfortable range.',
+        'Finger gun · Point your index, tuck the other fingers and raise your thumb. Lower it to the pink dot and lift twice.',
       ][cal.stage] +
-      '</p><div class="demo" id="guide"><canvas id="preview" width="400" height="300"></canvas><div id="reach" hidden></div><i class="dot" id="tip" hidden></i><i class="dot" id="thumb" hidden style="background:#57f2ca"></i></div><p id="progress">Looking for a hand…</p><div class="row">' +
+      '</p><div class="demo" id="guide"><canvas id="preview" width="400" height="300"></canvas><div id="reach" hidden></div><i class="dot" id="tip" hidden></i><i class="dot" id="joint" hidden style="background:#ff7ca3"></i><i class="dot" id="thumb" hidden style="background:#57f2ca"></i></div><p id="progress">Looking for a hand…</p><div class="row">' +
       (inSession ? btn('mouse', 'Use mouse') : '') +
-      btn('next', cal.stage === 2 ? (inSession ? 'Finish' : 'Save') : 'Next', true) +
+      btn('next', cal.stage === 1 ? (inSession ? 'Finish' : 'Save') : 'Next', true) +
       '</div><div class="row">' +
       (inSession ? chip('defaults', 'Use default range') : '') +
       chip('restartCal', 'Start over') +
-      chip('menu', 'Back to title') + '</div>',
+      chip('menu', 'Back to title') +
+      '</div>',
     'cameraSetup',
   )
   ;(panel.querySelector('[data-action=next]') as HTMLButtonElement).disabled = true
@@ -249,10 +305,15 @@ function feedCalibration(s: Sample | null) {
   if (s) {
     cal.add(s)
     if (cal.stage === 0) {
-      const rect = el('reach'), b = cal.box
+      const rect = el('reach'),
+        b = cal.box
       rect.hidden = false
-      Object.assign(rect.style, {left: b.left*100+'%', top: b.top*100+'%',
-        width: (b.right-b.left)*100+'%', height: (b.bottom-b.top)*100+'%'})
+      Object.assign(rect.style, {
+        left: b.left * 100 + '%',
+        top: b.top * 100 + '%',
+        width: (b.right - b.left) * 100 + '%',
+        height: (b.bottom - b.top) * 100 + '%',
+      })
     }
     tip.style.left = (1 - s.tip.x) * 100 + '%'
     tip.style.top = s.tip.y * 100 + '%'
@@ -260,13 +321,12 @@ function feedCalibration(s: Sample | null) {
       ? 'Ready. Continue when comfortable.'
       : [
           'Horizontal ' + cal.coverage.width + '% · Vertical ' + cal.coverage.height + '%',
-          cal.raisedSamples + '/8 · ' + (s.open ? 'Tuck the other three fingers' :
-            s.bend >= 42 ? 'Straighten your index finger' : 'Raise thumb and hold steady'),
-          cal.count + ' / 3 presses · ' + cal.progress + '% closed · Aim for 50%',
+          cal.hint,
         ][cal.stage]
-  } else el('progress').textContent = videoDelayed
-    ? 'Camera is slow. Close other video apps and retry.'
-    : 'No hand detected. Show your wrist and fingers.'
+  } else
+    el('progress').textContent = videoDelayed
+      ? 'Camera is slow. Close other video apps and retry.'
+      : 'No hand detected. Show your wrist and fingers.'
   ;(panel.querySelector('[data-action=next]') as HTMLButtonElement).disabled = !cal.ready
 }
 function track(s: Sample | null, stamp: number, now: number) {
@@ -295,11 +355,13 @@ function paused() {
 }
 function shoot(p: Point, stamp: number) {
   if (paused() || !ready) return
-  const result = round.fire(p)
+  const result = round.fire(p, hitsBird)
   if (!result) return
   if (input === 'hand') perf.sample(perf.latency, performance.now() - stamp)
+  if (result.points) saveBest()
+  if (prefs.reduce) round.slow = 0
   audio.shot(result.points > 0)
-  art.shot(result.bird ?? p, result.points, clock, 6 + perf.quality * 5)
+  art.shot(result.bird ?? p, result.points, clock, 6 + perf.quality * 5, result.bird?.golden)
   refresh()
 }
 function reload(recognized = false) {
@@ -396,6 +458,7 @@ function pause() {
   show(
     'pause',
     '<h2>Paused</h2>' +
+      sessionStats() +
       btn('resume', 'Resume', true) +
       btn('settings', 'Settings') +
       btn(
@@ -404,6 +467,7 @@ function pause() {
       ) +
       (input === 'hand' ? btn('recal', 'Recalibrate') : '') +
       chip('menu', 'End session · Title screen'),
+    'pausedCard',
   )
 }
 function settings() {
@@ -433,9 +497,11 @@ function settings() {
       select('level', 'Difficulty', levels, prefs.level) +
       select('quality', 'Graphics', qualities, prefs.quality) +
       range('smoothing', 'Aim smoothing', 80) +
-      '<label><span>Aim lift <output id="liftValue" for="lift">' + prefs.lift +
-        '%</output></span><input id="lift" type="range" min="-6" max="8" step="0.5" value="' +
-        prefs.lift + '"></label>' +
+      '<label><span>Aim lift <output id="liftValue" for="lift">' +
+      prefs.lift +
+      '%</output></span><input id="lift" type="range" min="-6" max="8" step="0.5" value="' +
+      prefs.lift +
+      '"></label>' +
       range('volume', 'Volume', 100) +
       toggle('mute', 'Mute all sound') +
       toggle('reduce', 'Reduced effects') +
@@ -520,7 +586,7 @@ document.addEventListener('click', (event) => {
       break
     case 'next':
       if (cal.ready) {
-        if (cal.stage === 2) {
+        if (cal.stage === 1) {
           prefs.cal = cal.finish()
           store()
           forceCalibration = false
@@ -653,7 +719,8 @@ class Meadow extends Phaser.Scene {
       aim = null
     }
     const step = paused() ? 0 : dt
-    const tick = screen === 'menu' || screen === 'select' ? dt : step
+    if (prefs.reduce) round.slow = 0
+    const tick = screen === 'menu' || screen === 'select' ? dt : step * round.scale
     clock += tick
     if (step) {
       if (round.step(step) && !round.practice) audio.tone(165, 84, 0.1, 0.04)
@@ -663,13 +730,17 @@ class Meadow extends Phaser.Scene {
       if (input === 'hand' && tracking.paused)
         message(
           tracking.stable < 0
-            ? (videoDelayed ? 'Slow camera · Close other video apps' : 'Show your hand to aim')
+            ? videoDelayed
+              ? 'Slow camera · Close other video apps'
+              : 'Show your hand to aim'
             : 'Aim now · Starting in ' +
                 Math.max(1, Math.ceil((tracking.countdown - now + tracking.stable) / 1000)),
         )
-      else if (input === 'hand' && (!ready || now - aimAt > tracking.grace)) message('Hand out of view')
+      else if (input === 'hand' && (!ready || now - aimAt > tracking.grace))
+        message('Hand out of view')
       else if (round.practice && input === 'mouse' && (trial === 'palm' || trial === 'flick'))
         message('Pause → Switch to camera to try this gesture')
+      else if (round.slow > 0) message('Slow motion' + (!round.ammo ? ' · Reload' : ''))
       else if (!round.ammo)
         message(
           {
@@ -715,6 +786,10 @@ class Meadow extends Phaser.Scene {
       }
     }
     const q = prefs.reduce ? 0 : perf.quality
+    art.trigger =
+      game && input === 'hand'
+        ? { armed: ready && gesture.armed && round.ammo > 0, progress: gesture.progress }
+        : null
     art.paint(this.layer.context, round, clock, tick, q, game ? aim : null, !inSession)
     this.layer.refresh()
     if (!document.body.dataset.ready) document.body.dataset.ready = 'yes'

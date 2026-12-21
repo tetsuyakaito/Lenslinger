@@ -22,7 +22,7 @@ try {
          m[0].y=y+.19
          for(let i=5;i<=8;i++)m[i].x=x-(8-i)*.06
          const delta=.14*(1-Number(down))
-         m[4]={x:x-delta,y:y-delta,z:0}
+         m[4]={x:x-.18,y:y-delta,z:0}
          this.onmessage({data:{marks:m,stamp:performance.now(),cost:1}})
        }
        window.pose()
@@ -50,30 +50,31 @@ try {
    const next=()=>document.querySelector('[data-action=next]').click()
    window.pose(false,.28,.25);window.pose(false,.72,.75);next()
    for(let i=0;i<10;i++)window.pose()
-   next()
-   for(let i=0;i<3;i++){window.pose(.49);window.pose(.50);window.pose()}
+   for(let i=0;i<2;i++){window.pose(1);window.pose(1);window.pose();window.pose()}
    next()
    window.stream=setInterval(()=>window.pose(),35)
  })
  await page.waitForSelector('#score')
- await page.waitForFunction(()=>!document.querySelector('#notice').textContent)
+ await page.waitForFunction(()=>document.querySelector("#notice").textContent.includes("Starting"))
+ await page.waitForFunction(()=>!document.querySelector("#notice").textContent)
  await page.waitForTimeout(450)
  await page.waitForFunction(()=>{
    const c=document.querySelector('#world canvas')
    const pixel=c.getContext('2d').getImageData(240,130,1,1).data
    return c.width===480 && pixel[0]===255 && pixel[1]===255 && pixel[2]===255
  })
- const result=await page.evaluate(()=>{
+ const result=await page.evaluate(async()=>{
     clearInterval(window.stream)
     const count=()=>document.querySelectorAll('.ammo .off').length
     window.pose()
     const series=[count()]
-    for(const down of [.15,.35,.49,.5,.51,.48,.65,.25,0,.49,.5]){
+    for(const down of [.15,.49,.55,0,.5,.5,.7,0,.7,0,0,.5,.51]){
+     await new Promise(resolve=>setTimeout(resolve,33))
      window.pose(down)
      series.push(count())
     }
     return series
  })
- assert.deepEqual(result,[0,0,0,0,1,1,1,1,1,1,1,2])
+ assert.deepEqual(result,[0,0,0,0,0,0,1,1,1,1,1,1,1,2])
  console.log('Guided calibration, countdown, hold, rearm and second shot passed',result)
 }finally{await browser.close()}

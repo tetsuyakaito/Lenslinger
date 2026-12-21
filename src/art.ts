@@ -1,18 +1,19 @@
 import { surface, brush, landscape, type Ctx } from './landscape'
 import type { Theme } from './themes'
-import { W, H, type Point, type Round } from './game'
+import { W, H, type Point, type Round, type Bird } from './game'
 const ink = '#202238',
   paper = '#fff3cb'
 const feathers = [
   ['#ff6930', '#c43530', '#703456', '#fff099'],
   ['#49e1ec', '#2780cd', '#28407f', '#ffbc40'],
   ['#ffdc32', '#f28c22', '#993960', '#fffdb7'],
+  ['#fffc92', '#ffb412', '#d87408', '#fffbe0'],
 ]
 function makeAtlas() {
-  const ctx = surface(256, 208)
+  const ctx = surface(256, 256)
   const { rect, oval, line, poly } = brush(ctx)
   // Five distinct poses per species, including a long glide.
-  for (let kind = 0; kind < 3; kind++)
+  for (let kind = 0; kind < 4; kind++)
     for (let frame = 0; frame < 5; frame++) {
       ctx.save()
       ctx.translate(24 + frame * 48, 24 + kind * 48)
@@ -28,6 +29,11 @@ function makeAtlas() {
       oval(1, 3, 7, 4, paper)
       oval(6, -3, 7, 7, ink)
       oval(6, -3, 6, 6, light)
+      if (kind === 3) {
+        poly([0, -9, -2, -17, 3, -13, 6, -19, 8, -13, 13, -16, 11, -8], ink)
+        poly([1, -10, 0, -14, 4, -11, 6, -16, 8, -11, 11, -13, 10, -9], light)
+        rect(5, -12, 2, 2, '#ed4524')
+      }
       if (kind === 2) {
         poly([1, -9, -3, -16, 4, -13, 5, -10, 10, -14, 10, -6], ink)
         line(1, -12, 5, -8, light, 2)
@@ -66,7 +72,22 @@ function makeAtlas() {
         ink,
       )
       poly(
-        [1, 0, -4, a + sign * 4, -13, a + sign * 2, -10, a + sign * 6, -13, a + sign * 6, -8, 1, -4, 3],
+        [
+          1,
+          0,
+          -4,
+          a + sign * 4,
+          -13,
+          a + sign * 2,
+          -10,
+          a + sign * 6,
+          -13,
+          a + sign * 6,
+          -8,
+          1,
+          -4,
+          3,
+        ],
         dark,
       )
       poly([1, 0, -4, a + sign * 4, -10, a + sign * 3, -6, 1, -3, 2], mid)
@@ -76,7 +97,7 @@ function makeAtlas() {
     }
   for (let f = 0; f < 4; f++) {
     ctx.save()
-    ctx.translate(64 * f + 37, 182)
+    ctx.translate(64 * f + 37, 230)
     const orange = '#f36422',
       sun = '#ff9a2c',
       shade = '#b33925'
@@ -123,9 +144,23 @@ function makeAtlas() {
   }
   return ctx.canvas
 }
+// One mask for all flaps and species. Read once, never from the live scene.
+const atlas = makeAtlas()
+const mask = atlas.getContext('2d')!.getImageData(0, 0, 256, 192).data
+export function hitsBird(b: Bird, p: Point) {
+  const x = Math.floor((p.x - Math.round(b.x)) * b.dir) + 24
+  const y = Math.floor(p.y - Math.round(b.y)) + 24
+  const offset = b.frame * 48 + (b.golden ? 3 : b.kind) * 48 * 256
+  for (let j = -3; j <= 3; j++)
+    for (let i = -3; i <= 3; i++) {
+      if (i * i + j * j > 9 || x + i < 0 || x + i >= 48 || y + j < 0 || y + j >= 48) continue
+      if (mask[4 * (offset + x + i + 256 * (y + j)) + 3] > 110) return true
+    }
+  return false
+}
 export class Painter {
   layers: ReturnType<typeof landscape>
-  atlas = makeAtlas()
+  atlas = atlas
   private grass = surface(W, 42)
   private grassTick = -1
   private grassQuality = -1
@@ -150,18 +185,26 @@ export class Painter {
   fx = Array.from({ length: 48 }, () => ({ x: 0, y: 0, vx: 0, vy: 0, ttl: 0 }))
   pop = { x: 0, y: 0, points: 0, time: -5 }
   pulse = -2
+  trigger: { armed: boolean; progress: number } | null = null
+  bonus = false
   constructor(public theme: Theme) {
     this.layers = landscape(theme)
   }
-  shot(p: Point, points: number, t: number, n: number) {
+  shot(p: Point, points: number, t: number, n: number, bonus = false) {
     this.pulse = t
     if (!points) return
+    this.bonus = bonus
     this.pop = { ...p, points, time: t }
     for (let i = 0; i < n; i++) {
       let f = this.fx.find((z) => z.ttl <= 0)
       if (!f) break
       const a = i * 2.399
-      Object.assign(f, { ...p, vx: Math.cos(a) * (28 + i * 3), vy: Math.sin(a) * 52 - 33, ttl: 0.65 })
+      Object.assign(f, {
+        ...p,
+        vx: Math.cos(a) * (28 + i * 3),
+        vy: Math.sin(a) * 52 - 33,
+        ttl: 0.65,
+      })
     }
   }
   paint(c: Ctx, r: Round, t: number, dt: number, q: number, aim: Point | null, showcase = false) {
@@ -212,8 +255,19 @@ export class Painter {
       c.translate(Math.round(b.x), Math.round(b.y))
       c.scale(b.dir, 1)
       let f = Math.floor(t * (8 + 2 * b.kind) * this.theme.flap + b.id * 2) % 4
-      if ((t + b.id) % 3 > 2.25) f = 4
-      c.drawImage(this.atlas, 48 * f, 48 * b.kind, 48, 48, -24, -24, 48, 48)
+      const gliding = 'path' in b && b.path === 'glide' && b.age > 1.35
+      if ((t + b.id) % 3 > 2.25 || (gliding && t % 3 > 0.55)) f = 4
+      if ('frame' in b) b.frame = f
+      const gold = 'golden' in b && b.golden
+      if (gold) {
+        for (let j = 0; j < 4; j++) {
+          const x = Math.round(21 * Math.cos(t * 3 + j * 1.57)),
+            y = Math.round(19 * Math.sin(t * 3 + j * 1.57))
+          rect(x - 2, y, 5, 1, '#ffca18')
+          rect(x, y - 2, 1, 5, '#fff9ab')
+        }
+      }
+      c.drawImage(this.atlas, 48 * f, 48 * (gold ? 3 : b.kind), 48, 48, -24, -24, 48, 48)
       c.restore()
     }
     c.drawImage(this.layers.front, 0, 0)
@@ -223,7 +277,7 @@ export class Painter {
     c.drawImage(
       this.atlas,
       pose * 64,
-      144,
+      192,
       64,
       64,
       35,
@@ -249,8 +303,14 @@ export class Painter {
       c.lineWidth = 3
       c.strokeStyle = ink
       c.strokeText('+' + this.pop.points, x, y)
-      c.fillStyle = '#fff5a6'
+      c.fillStyle = this.bonus ? '#ffcc37' : '#fff5a6'
       c.fillText('+' + this.pop.points, x, y)
+    }
+    if (this.bonus && since < 0.88) {
+      const label = 'GOLD +500'
+      const tx = Math.max(45, Math.min(435, this.pop.x))
+      c.strokeText(label, tx, this.pop.y + 15)
+      c.fillText(label, tx, this.pop.y + 15)
     }
     if (aim) {
       const x = Math.round(aim.x),
@@ -264,6 +324,19 @@ export class Painter {
       c.strokeStyle = '#fff'
       c.lineWidth = 1.1
       c.stroke()
+      if (this.trigger) {
+        const { armed, progress } = this.trigger
+        const rim = (a: number, color: string, width: number) => {
+          c.beginPath()
+          c.arc(x + 0.5, y + 0.5, 13.5, -Math.PI * 0.94, -Math.PI * 0.94 + 2.76 * a)
+          c.lineWidth = width
+          c.strokeStyle = color
+          c.stroke()
+        }
+        rim(1, '#152237', 3.4)
+        rim(armed ? 1 : 0.24, armed ? '#75ffb2' : '#ffb745', 1.65)
+        if (armed && progress > 0.02) rim(Math.min(0.75, progress * 1.5), '#fff', 1.2)
+      }
       rect(x - 1, y - 1, 3, 3, '#111')
       rect(x, y, 1, 1, 'white')
     }

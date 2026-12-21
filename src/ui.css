@@ -284,11 +284,69 @@ th {
   height: 2px;
   left: 0;
   top: 0;
-  opacity: .001;
+  opacity: 0.001;
   pointer-events: none;
 }
-.cameraSetup {width: 47cqw;gap: .84cqw;padding: 1.55cqw 2cqw}
-.cameraSetup .row {justify-content:center}
-.cameraSetup #progress {color:#ffda79;text-align:center;min-height:1.9cqw}
-.cameraSetup .demo {width: 29cqw}
-.cameraSetup #reach {position:absolute; border: .15cqw dashed #ffdc79; background:#ffe29219;pointer-events:none}
+.cameraSetup {
+  width: 47cqw;
+  gap: 0.84cqw;
+  padding: 1.55cqw 2cqw;
+}
+.cameraSetup .row {
+  justify-content: center;
+}
+.cameraSetup #progress {
+  color: #ffda79;
+  text-align: center;
+  min-height: 1.9cqw;
+}
+.cameraSetup .demo {
+  width: 29cqw;
+}
+.cameraSetup #reach {
+  position: absolute;
+  border: 0.15cqw dashed #ffdc79;
+  background: #ffe29219;
+  pointer-events: none;
+}
+.pausedCard {
+  width: 40cqw;
+  gap: 0.82cqw;
+  padding: 1.7cqw 2.3cqw;
+}
+.pausedCard .btn {
+  min-height: 3.22cqw;
+  padding: 0.4cqw 1cqw;
+}
+.session {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.62cqw;
+}
+.session div {
+  background: #10192d;
+  padding: 0.65cqw 1cqw;
+  border-radius: 0.3cqw;
+}
+.session small {
+  display: block;
+  color: #ffcc58;
+  font: 1.05cqw Silkscreen;
+}
+.session strong {
+  font: 600 1.46cqw 'IBM Plex Mono';
+}
+.pausedCard .records {
+  color: #8be8c8;
+  font-size: 1.12cqw;
+  text-align: center;
+}
+.bestTitle {
+  display: inline-block;
+  background: #18243af2;
+  color: #ffdb76;
+  border-radius: 0.3cqw;
+  padding: 0.28cqw 0.86cqw;
+  margin-top: 0.9cqw;
+  font: 1.12cqw Silkscreen;
+}

@@ -1,45 +1,62 @@
-# Lenslinger Classic
+# Lenslinger 0.2 · Thumb Hammer
 
-The three original pixel scenes, mouse controls, scoring and reload trials come from Lenslinger-Backup.html. The restored source reproduced that file byte for byte before applying this update.
+Play in a desktop Chromium browser. Open Lenslinger-Hammer.html in its own window, then choose Practice → Use camera. Grant video permission. The model runs locally. WebGL and WebAssembly SIMD must be available for the standalone hand tracker. Use mouse mode to play without a camera. The pixel scenes and reload trials from Classic are retained.
 
-## Play
+## Two-step setup
 
-Open the standalone Lenslinger-Classic-Fixed.html in a desktop Chromium browser with WebGL enabled. Use Practice → Use camera and allow video access. If file permissions prevent camera access, run the local build below. Play with the mouse to skip video entirely.
+1. **Aim.** Move the yellow index dot left and right, then up and down. Cover your comfortable reach before selecting Next. This sets the boundaries of the playfield. If the pointer aims low, increase Aim lift in Settings.
+2. **Thumb hammer.** Point your index finger sideways and curl the other three fingers. Hold the thumb up until the prompt changes. Lower the green thumb dot toward the pink middle knuckle, then lift it again. Repeat for two full pulls. Keep the index straight. Finish to play or Save to return to Settings.
 
-1. Move your index fingertip horizontally and vertically until both percentages reach 100%. Continue to the edges of your comfortable range before selecting Next.
-2. Point sideways with your index straight, raise your thumb and tuck the remaining three fingers.
-3. Move your thumb toward the index fingertip until the displayed closure reaches 50%, then lift. Repeat three times. Keep the hand in frame for the countdown.
+Keep the wrist and fingertips in frame. A green arc above the crosshair means ready. Lower the thumb through half of your calibrated travel and keep it there for two tracking samples. Return to the top fifth of the range for two samples to rearm. An amber segment means the trigger is unavailable. Check your thumb, index finger, ammo and countdown. You can aim before the countdown ends.
 
-The camera pointer starts 2% of the playfield height higher than the raw mapping. Increase Settings → Aim lift if you still aim low. Lower it if you overshoot. Zero restores the unshifted vertical mapping. The lift tapers in the top and bottom 12% to preserve full range. Aim smoothing suppresses small movements and decreases on larger movements. Neither setting changes mouse aim. The calibrated reach and controls use separate local storage from earlier builds. Use Settings → Recalibrate camera after moving the webcam. It starts the guide directly, leaving your saved calibration intact until you complete the new one. Save returns to Settings and releases the camera. Recalibrating mid-round resumes the same round. Start over clears only the current attempt. During Play or Practice, Use default range bypasses the guide for the current session.
+Settings → Recalibrate camera starts a new guide. The earlier fingertip-gap calibration is incompatible, so the hammer edition uses a separate storage key. Use default range bypasses setup for the current session. R or Reload always refills the magazine during active play. Practice lets you compare open palm, flick and automatic reload before choosing one. Escape pauses.
 
-The yellow dot shows your index fingertip. The green dot shows your thumb. The white game crosshair tracks a detected hand even during countdown. A raised thumb is needed to arm a shot. If the game reports no hand, keep your wrist visible and use even front lighting. If the camera is slow, close competing video applications. The game drops results older than 1.2 seconds and pauses on sustained tracking loss.
+## Field guide
 
-## How the trigger works
+- Play starts with a fresh random seed. Birds dive, zigzag, glide, fly in waves or form groups of three. A crowned golden bird has a 5% chance per spawn and adds 500 points.
+- Every five consecutive hits, the flight clock slows to 45% speed then returns to normal over a total of 1.15 seconds. Reloads and tracking use real time. Reduced effects disables slow motion.
+- Pause shows hits, shots, accuracy, elapsed playing time, best streak and gold count. The title screen shows local best score and streak after scoring. Both records include all difficulties and both input modes. Practice has separate counters and never changes records.
+- Browser storage can be cleared or restricted, particularly for local files. Reopening at the same location in the same browser profile is recommended.
 
-The camera model measures thumb tip 4 and index tip 8. The game corrects for video aspect ratio and divides the projected gap by the wrist-to-middle-knuckle distance. Calibration records the median raised gap. For each press the game takes the largest recent raised gap during arming, capped at the calibrated median. A shot occurs on the first frame at or below half that starting gap with the index extended and the other fingers tucked. A held press cannot fire again until the thumb rises and the gap returns to at least 82% of its calibrated opening. Shots use the same adjusted position as the crosshair.
+## Architecture
 
-Depth overlap, finger occlusion and changes in viewing angle can affect the projected distance. The automated tests use generated landmarks and synthetic video. Real-hand precision, comfort and end-to-end latency have not been measured. Only hand mode requests video. Inference runs locally.
+```mermaid
+flowchart LR
+    A[Camera] --> B[MediaPipe worker]
+    B --> C[Hand landmarks]
+    C --> D[Reach mapping and smoothing]
+    C --> E[Thumb travel and confirmation]
+    D --> F[Crosshair]
+    E --> F
+    F --> G[Shot and sprite collision]
+    H[Mouse] --> G
+    G --> I[Score and records]
+```
 
-## Build and test
+The thumb measurement uses the 3D landmark distance from thumb tip 4 to middle MCP 9 divided by palm length 0–9. Vertical coordinates are adjusted for video aspect ratio. This avoids a screen-up requirement. Landmark depth is an estimate, and out-of-plane turns or occlusion may still cause errors. The index tip only controls aim, with an extension check for the pointing pose. The guide uses the median of six raised samples and averages the minima of two pulls after a rolling median filter.
 
-Use Node 22.12 or later. Run these from the project folder.
+A separate threshold for release prevents repeating shots while held. Confirmation adds one tracking interval. For the first 130 ms of a pull, small shifts within six logical pixels of the starting aim are damped. Larger movements remain responsive. The shot uses the same point as the reticle. Collision checks use opacity from the rendered pose and direction with three logical pixels of tolerance. The sprite atlas is read once.
+
+## Build and verify
+
+Use Node 22.12+ and npm from this directory. The included dist folder can be served with `python3 -m http.server 8080 --bind 127.0.0.1 --directory dist`. Open http://127.0.0.1:8080 if your browser blocks local file camera access.
 
 ```sh
 npm ci
 npm test
 npm run build
 npm run offline
-npm run dev
+export CHROME=/path/to/chromium
+export URL="file://$PWD/offline/Lenslinger.html"
+mkdir -p .capture
+node tests/continuous.mjs
+node tests/thumb.mjs
+node tests/bonus.mjs
+node tests/model-smoke.mjs
 ```
 
-The production output is in dist. To serve it locally run `python3 -m http.server 8080 --bind 127.0.0.1 --directory dist` and open http://localhost:8080. The offline build writes offline/Lenslinger.html. See public/credits.txt for dependency notices.
+The unit tests cover geometry, both hands, five wrist angles, frame glitches, small and large movement, scoring, flight and timers. The browser tests use synthetic video and scripted landmark samples. The model smoke test separately runs the bundled worker on artificial video without a hand. These tests cannot establish physical accuracy, comfort or webcam latency.
 
-For browser tests set CHROME to your Chromium binary or install a Playwright browser. Run `node tests/thumb.mjs` after the offline build. It injects model landmarks to verify calibration, aim lift, shot timing, hold and rearming. Test the real model with a synthetic video using `npm run preview` and `npm run smoke` in a second terminal, or point the URL environment variable at the standalone file. Browser tests do not use a physical webcam.
+For a hardware comparison, use the same chair, camera, lighting and stationary practice targets in Classic and Hammer. Count successful, missed and duplicate shots for 30 intended pulls per hand, then count unintended shots while aiming without firing for one minute. Record inference rate and median frame time from Diagnostics separately from end-to-end video measurements. No camera footage is saved by the game.
 
-## Camera regression checks
-
-The previous build mounted the source video in a panel that was removed when calibration ended. A Chromium test observed the video pause at that point. The source now stays mounted until capture is stopped. Calibration draws a mirrored preview on a separate canvas.
-
-Run `node tests/continuous.mjs` with CHROME and URL set. The test uses a changing synthetic video stream, real frame capture and deterministic hand landmarks. It follows first use through the guide, checks two actual reticle locations on the game canvas, fires and reopens calibration via Settings. It also checks switching to the temporary range and saving a new calibration from the title screen.
-
-Run `node tests/model-smoke.mjs` with the same environment for the real inference worker on a synthetic stream. This stream has no physical hand. The test checks continued detector output in gameplay and camera release on switching to the mouse.
+Third-party notices are included in public/credits.txt.
