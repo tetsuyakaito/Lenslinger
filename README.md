@@ -1,52 +1,76 @@
-# Lenslinger · Curl90
+# Lenslinger
 
-Aim with your index finger and curl your middle finger to catch flying birds in a Japanese countryside scene. The game uses TypeScript, Phaser and MediaPipe Hand Landmarker. All webcam processing runs in the browser.
+[Play in your browser](https://tetsuya.tech/LENSLINGER) · [Download the offline game](https://github.com/tetsuyakaito/Lenslinger/releases/latest) · [Release history](CHANGELOG.md)
 
-## Continue in Codex
+[![Checks](https://github.com/tetsuyakaito/Lenslinger/actions/workflows/checks.yml/badge.svg)](https://github.com/tetsuyakaito/Lenslinger/actions/workflows/checks.yml)
 
-Extract the entire ZIP, including the hidden .git directory. Open the **Lenslinger** folder containing this README and AGENTS.md in Codex. If you already use the Codex CLI, open a terminal inside this folder and run `codex`.
+Aim with your index finger. Curl your middle finger to catch a bird, release to rearm, and see how long you can keep a streak alive with five shots per reload. Lenslinger is a desktop browser game built with TypeScript, Phaser and MediaPipe Hand Landmarker.
 
-A useful first message is “Read AGENTS.md and README.md. Verify the current build and run Practice locally in Brave on Linux. Wait for my webcam feedback before changing controls.”
+[![Lenslinger title screen with a fox in a golden field beneath flying birds](docs/title.png)](https://tetsuya.tech/LENSLINGER)
 
-## Play or develop
+## Try it in a minute
 
-For immediate play, open `offline/Lenslinger.html` from the extracted folder in Brave. The standalone file includes the model and runtime. If your browser restricts camera access on local files, use the localhost option below. Mouse play requires no camera.
+Choose **Practice → Use mouse** to try a stationary target without a camera. For hand controls, open **Test curl**, allow camera access and keep your wrist in view.
 
-With Node.js 22.12 or later and npm, run these commands at the project root. The first install needs access to the npm registry. The postinstall script copies the vision runtime into public/vision/wasm.
+| Action | Control |
+| --- | --- |
+| Aim | Point with your index finger or move the mouse |
+| Fire | Pull your middle finger toward your palm or click |
+| Rearm | Return your middle finger to its comfortable resting pose |
+| Align | Hold **C** on the centre ring until prompted to release |
+| Fine-tune height | **↑** or **↓** in half-percentage-point steps |
+| Reload / pause | **R** / **Escape** |
+
+Try five pulls. The counter should advance once per pull, even if you hold the last one. If your reach feels cramped, use **Settings → Recalibrate camera**. Practice also lets you compare palm, flick and automatic reloads.
+
+**Privacy.** The browser runs the hand model locally. The game does not upload webcam frames. Settings and best scores stay in browser storage. Camera mode requires HTTPS or localhost on the web. The downloadable HTML includes the model and runtime, though some browsers restrict webcam access from local files.
+
+## Why a trigger needs more than an angle
+
+In a front-facing webcam test, a comfortable resting pose measured about 32°. During the pull the tracker still drew both fingertip dots, but the estimated finger length sometimes exceeded the geometry check. The counter stayed still.
+
+[The detector](src/gesture.ts) keeps the original angle check and adds a second measurement for this view. It tracks the distance from the middle fingertip to the palm centre, scaled by hand geometry. Turning the wrist can shrink that distance too, so this path also requires the finger to bend further. Two consecutive samples confirm a press. A separate release threshold and two more samples rearm the trigger.
+
+Replaying two still poses in local Brave produced five shots for five simulated pulls in both **Test curl** and **Practice**. That check covers one pose pair. Lighting, occlusion and camera placement still affect live tracking.
+
+## Inside a frame
+
+| Stage | Implementation |
+| --- | --- |
+| Capture | [Camera](src/camera.ts) keeps one inference request in flight and falls back to the main thread if the worker fails. |
+| Inference | [Worker](src/vision.worker.ts) runs the [hand model](src/model.ts) and returns timestamped landmarks. |
+| Input | [Gesture logic](src/gesture.ts) mirrors fingertip coordinates, smooths small movements, and handles calibration and trigger state. |
+| Gameplay | [Game logic](src/game.ts) updates bird flight, streaks and reloads. [Artwork](src/art.ts) draws the scene and checks hits against the sprites. |
+| Feedback | [App](src/app.ts) connects the camera, game loop and menus. [Metrics](src/metrics.ts) tracks runtime performance. |
+
+## Run locally
+
+Use Node.js 22.12 or newer and npm. The install step copies the MediaPipe runtime into the local vision directory.
 
 ```sh
+git clone https://github.com/tetsuyakaito/Lenslinger.git
+cd Lenslinger
 npm ci
-npm test
-npm run build
 npm run dev -- --host 127.0.0.1
 ```
 
-Open the displayed local address in Brave. Ctrl+C stops the server. Run `npm run offline` after changes to rebuild the standalone page. The archive includes that file for convenience. Generated output and installed dependencies are ignored by Git.
+Open the printed URL. Keep the same port and browser profile to reuse calibration.
 
-## Check the controls
+## Verify a change
 
-1. Select **Test curl** and allow camera access. Keep your wrist in view, point with your index and let your middle finger rest at roughly a right angle. Watch the estimated angle and ready status.
-2. Curl farther toward the palm. Hold briefly, then return to 90°. Check that the counter advances once per pull. Try five pulls without straightening your middle finger or moving your thumb.
-3. Select **Practice**. Hold **C**, point at the centre ring, wait for the release message and release C. Use **↑** or **↓** to adjust the height in 0.5 percentage point steps. Aim lift defaults to 9%. Keep the same browser profile and local address for saved preferences.
-4. If needed, choose **Settings → Recalibrate camera**. Cover your comfortable reach, then perform two curls from your resting pose. Check the aim at centre and near all four edges. Repeat with a rotated wrist and after moving out of frame.
-5. **R** reloads and **Escape** pauses. Practice also offers palm, flick and automatic reload trials.
+```sh
+npm test
+npm run build
+npm run offline
+npm run preview -- --host 127.0.0.1
+```
 
-## Code map
+With the preview running, use a second terminal for the [browser smoke test](tests/arcade.mjs). Set CHROME to the path of your Chromium-based browser.
 
-| Location | Purpose |
-| --- | --- |
-| src/app.ts | Menus, camera lifecycle, centre adjustment and game loop |
-| src/gesture.ts | Landmark geometry, filtering, calibration and trigger state |
-| src/camera.ts, src/vision.worker.ts, src/model.ts | Capture, worker and fallback inference |
-| src/game.ts, src/art.ts | Flight, scoring, drawing and sprite hit tests |
-| src/landscape.ts, src/themes.ts | Pixel scenery and scene choices |
-| src/settings.ts, src/metrics.ts | Local preferences and frame statistics |
-| tests/core.test.ts | Automated logic tests with synthetic hands |
-| public/vision/hand_landmarker.task, public/credits.txt | Model and bundled notices |
-| docs/original-spec.md, docs/art, docs/coast | Original project brief, visual studies and historical documentation |
+```sh
+CHROME=/usr/bin/brave URL=http://127.0.0.1:4173/ npm run smoke
+```
 
-## Earlier versions
+The [logic suite](tests/core.test.ts) uses synthetic hands to check both handednesses, rotation, missed landmarks, duplicate timestamps and rearming. The smoke test loads the real model with a blank video stream, checks camera shutdown and fires a mouse shot. For a live check, repeat the five pulls with each hand, rotate your wrist and bring a curled hand back into frame. Watch for extra shots and aim drift.
 
-The repository was assembled from saved workspace snapshots. These Git commits record imports, with no claim to reconstruct the original commit dates. The main branch starts with Curl90 controls. Source tags are `coast`, `classic`, `hammer`, `pinch`, `curl` and `curl90`. The separate `early-builds` tag preserves older standalone files. To inspect one without touching your current work, use `git worktree add --detach ../Lenslinger-Classic classic`. Run npm ci in that new directory before building.
-
-Historical README files and some browser automation scripts describe previous gestures. Use the current instructions above. The tests cover simulated landmark input. Real camera accuracy, latency and playability on the owner's laptop remain unverified. The original benchmarks in docs/coast cover an earlier version.
+The production site uses `dist/`. The self-contained build is `offline/Lenslinger.html`. See [third-party notices](public/credits.txt) for bundled dependencies and [the changelog](CHANGELOG.md) for earlier control experiments.

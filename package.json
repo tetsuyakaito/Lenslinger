@@ -1,7 +1,7 @@
 {
   "name": "lenslinger",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "engines": {
     "node": ">=22.12"
@@ -12,7 +12,7 @@
     "check": "tsc --noEmit",
     "preview": "vite preview",
     "test": "node --import tsx --test tests/*.test.ts",
-    "smoke": "node tests/browser.mjs",
+    "smoke": "node tests/arcade.mjs",
     "postinstall": "node scripts/runtime.mjs",
     "offline": "node scripts/offline.mjs",
     "bench": "node scripts/benchmark.mjs"
