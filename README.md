@@ -1,12 +1,12 @@
 # Lenslinger
 
-[Play in your browser](https://tetsuya.tech/LENSLINGER) · [Download the offline game](https://github.com/tetsuyakaito/Lenslinger/releases/latest) · [Release history](CHANGELOG.md)
+[Play in your browser](https://tetsuya.tech/lenslinger/) · [Download the offline game](https://github.com/tetsuyakaito/Lenslinger/releases/latest) · [Release history](CHANGELOG.md)
 
 [![Checks](https://github.com/tetsuyakaito/Lenslinger/actions/workflows/checks.yml/badge.svg)](https://github.com/tetsuyakaito/Lenslinger/actions/workflows/checks.yml)
 
 Aim with your index finger. Curl your middle finger to catch a bird, release to rearm, and see how long you can keep a streak alive with five shots per reload. Lenslinger is a desktop browser game built with TypeScript, Phaser and MediaPipe Hand Landmarker.
 
-[![Lenslinger title screen with a fox in a golden field beneath flying birds](docs/title.png)](https://tetsuya.tech/LENSLINGER)
+[![Lenslinger title screen with a fox in a golden field beneath flying birds](docs/title.png)](https://tetsuya.tech/lenslinger/)
 
 ## Try it in a minute
 
