@@ -1,0 +1,127 @@
+@import '@fontsource/press-start-2p/latin-400.css';
+@import '@fontsource/ibm-plex-mono/latin-600.css';
+@import '@fontsource/silkscreen/latin-400.css';
+* {
+  box-sizing: border-box;
+}
+body {
+  background: #101b2c;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  height: 100dvh;
+  color: #fff5da;
+  font:
+    600 16px 'IBM Plex Mono',
+    monospace;
+}
+#frame {
+  width: min(100vw, 177.77778dvh);
+  aspect-ratio: 16/9;
+  position: relative;
+  container-type: inline-size;
+  overflow: hidden;
+  isolation: isolate;
+}
+#world,
+#world canvas {
+  width: 100% !important;
+  height: 100% !important;
+  position: absolute;
+  inset: 0;
+  image-rendering: pixelated;
+}
+#world {
+  z-index: -1;
+}
+button {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+button:focus-visible,
+select:focus-visible {
+  outline: 0.29cqw solid #ffbc3e;
+  outline-offset: 0.23cqw;
+}
+#hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  font-family: 'Press Start 2P';
+  font-size: 1.3cqw;
+}
+.plate {
+  background: #17223aed;
+  box-shadow:
+    0 0.25cqw #17223a7a,
+    inset 0 0 0 0.15cqw #ffffff22;
+  border: 0.16cqw solid #182337;
+  border-radius: 0.55cqw;
+}
+.group {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 1.45cqw;
+  top: 1.9cqw;
+  padding: 0.75cqw 1.25cqw;
+  height: 5.45cqw;
+}
+.left {
+  left: 2cqw;
+}
+.right {
+  right: 2cqw;
+}
+.group small {
+  font: 400 1.04cqw Silkscreen;
+  color: #ffd476;
+  display: block;
+  margin-bottom: 0.32cqw;
+  line-height: 1;
+}
+.group b {
+  display: block;
+  font-weight: normal;
+  height: 1.45cqw;
+  line-height: 1.45cqw;
+}
+.group div + div {
+  padding-left: 1.32cqw;
+  border-left: 0.15cqw solid #ffffff35;
+}
+#hud button {
+  pointer-events: auto;
+  border: 0;
+}
+.pause {
+  background: #fff3d9;
+  color: #182338;
+  padding: 0.65cqw;
+  border-radius: 0.3cqw;
+  display: flex;
+  gap: 0.38cqw;
+  box-shadow: 0 0.2cqw #b3a58e;
+}
+.pause i {
+  width: 0.38cqw;
+  height: 1.15cqw;
+  background: #192640;
+}
+.ammo {
+  display: flex !important;
+  gap: 0.32cqw;
+}
+.ammo i {
+  height: 1.38cqw;
+  display: block;
+  width: 0.69cqw;
+  border-radius: 0.7cqw 0.7cqw 0 0;
+  background: #ffbd45;
+  border-bottom: 0.22cqw solid #ff8645;
+  box-shadow: inset 0.19cqw 0 #ffeb9a;
+}
+.ammo i.off {
+  opacity: 0.25;
+}

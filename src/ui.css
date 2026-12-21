@@ -1,0 +1,280 @@
+#panel:empty,
+#notice:empty {
+  display: none;
+}
+#panel {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #08192c58;
+}
+#panel.menu {
+  background: linear-gradient(#10224b20, transparent 70%);
+  align-items: start;
+  padding-top: 6.8cqw;
+  text-align: center;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+.title {
+  font: 400 7.1cqw 'Press Start 2P';
+  letter-spacing: -0.48cqw;
+  color: #fff6d6;
+  -webkit-text-stroke: 0.54cqw #20223b;
+  paint-order: stroke fill;
+  text-shadow:
+    0 0.59cqw #d77d39,
+    0 0.95cqw #25213c,
+    0.3cqw 0.87cqw #25213c,
+    -0.3cqw 0.84cqw #25213c;
+  margin: 0.9cqw 0 2.5cqw;
+}
+.title span {
+  color: #ffce54;
+}
+.eyebrow {
+  font: 400 1.4cqw Silkscreen;
+  text-transform: uppercase;
+  letter-spacing: 0.26cqw;
+  color: #fff7dd;
+  text-shadow: 0 0.16cqw #15253a;
+  display: inline-flex;
+  align-items: center;
+  gap: 1.1cqw;
+  background: #1b3143d9;
+  padding: 0.33cqw 1.4cqw;
+  border-radius: 0.3cqw;
+}
+.stack {
+  display: grid;
+  gap: 1.05cqw;
+  margin: auto;
+  width: 22cqw;
+}
+.btn,
+select {
+  border: 0.21cqw solid #172035;
+  background: #fff4cf;
+  color: #20233a;
+  padding: 0.78cqw 1.22cqw;
+  border-radius: 0.48cqw;
+  box-shadow:
+    inset 0 -0.35cqw #e7b877,
+    0 0.27cqw #101f33;
+  font: 400 1.42cqw 'Silkscreen';
+  line-height: 1.35;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6cqw;
+  min-height: 3.65cqw;
+}
+.btn:hover,
+.chip:hover,
+select:hover {
+  filter: brightness(1.1);
+  transform: translateY(-0.12cqw);
+}
+.btn:active {
+  transform: translateY(0.18cqw);
+}
+.btn:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+.stack .btn {
+  font-size: 1.69cqw;
+}
+.btn.primary {
+  background: #ffc548;
+  box-shadow:
+    inset 0 -0.38cqw #ec7929,
+    0 0.28cqw #18243a;
+}
+.stack .primary {
+  font-size: 2.12cqw;
+  padding: 0.7cqw;
+}
+.triangle {
+  width: 0;
+  height: 0;
+  border-top: 0.73cqw solid transparent;
+  border-bottom: 0.73cqw solid transparent;
+  border-left: 1.1cqw solid;
+}
+.menuFooter {
+  position: absolute;
+  right: 1.8cqw;
+  bottom: 1.8cqw;
+  display: flex;
+  gap: 0.75cqw;
+}
+.chip,
+.reload {
+  border: 0.14cqw solid #13223c;
+  box-shadow: 0 0.2cqw #172033;
+  background: #17243bef;
+  font: 400 1.15cqw 'Silkscreen';
+  padding: 0.65cqw 0.9cqw;
+  border-radius: 0.34cqw;
+}
+.card {
+  width: 44cqw;
+  padding: 2.3cqw;
+  display: grid;
+  gap: 1.35cqw;
+  background: #17233af7;
+  color: #fff4d7;
+  font: 600 1.25cqw/1.5 'IBM Plex Mono';
+}
+.card h2 {
+  font: 400 1.9cqw/1.4 'Press Start 2P';
+  color: #ffcd58;
+}
+.card p {
+  color: #d6e2ef;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 0.78cqw;
+  flex-wrap: wrap;
+}
+.card .row .btn {
+  flex: 1;
+  white-space: nowrap;
+}
+.settings {
+  gap: 0.85cqw;
+  width: 46cqw;
+}
+.settings label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.settings input,
+.settings select {
+  width: 19cqw;
+  accent-color: #ffbe44;
+}
+.settings input[type='checkbox'] {
+  width: 1.6cqw;
+  height: 1.6cqw;
+}
+.settings select {
+  padding: 0.28cqw 0.8cqw;
+  min-height: 2.7cqw;
+  font-size: 1.2cqw;
+  box-shadow: none;
+}
+#notice {
+  position: absolute;
+  top: 10cqw;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #162439ed;
+  pointer-events: none;
+  padding: 0.8cqw 1.25cqw;
+  font: 600 1.2cqw 'IBM Plex Mono';
+  border-radius: 0.3cqw;
+  max-width: 55cqw;
+  text-align: center;
+}
+#metrics {
+  position: absolute;
+  left: 1.8cqw;
+  top: 7cqw;
+  pointer-events: none;
+  font: 600 1.03cqw/1.4 'IBM Plex Mono';
+  padding: 0.65cqw;
+  background: #142337d9;
+  z-index: 3;
+}
+#world.playing {
+  cursor: none;
+  touch-action: none;
+}
+.reload {
+  position: absolute;
+  bottom: 2cqw;
+  right: 2cqw;
+  font-size: 1.3cqw;
+  padding: 0.8cqw 1.2cqw;
+}
+.reload.empty {
+  background: #ffc84b;
+  color: #19283b;
+}
+#hud .drill {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 0.62cqw;
+  bottom: 1.8cqw;
+  left: 16cqw;
+  pointer-events: auto;
+  padding: 0.6cqw 1cqw;
+  font: 600 1.03cqw 'IBM Plex Mono';
+}
+.drill button,
+.drill select {
+  padding: 0.4cqw 0.63cqw;
+  font: 600 1.02cqw 'IBM Plex Mono';
+  min-height: 2.3cqw;
+  background: #324664;
+  border-radius: 0.2cqw;
+  color: white;
+  box-shadow: none;
+  cursor: pointer;
+}
+.drill select {
+  background: #ffcc58;
+  color: #1e2843;
+  max-width: 15cqw;
+}
+.demo {
+  position: relative;
+  width: 25cqw;
+  aspect-ratio: 4/3;
+  margin: auto;
+  overflow: hidden;
+  border: 0.2cqw solid #ffe4ae;
+  background: #0d1625;
+}
+.demo video {
+  width: 100%;
+  height: 100%;
+  transform: scaleX(-1);
+  object-fit: fill;
+}
+.dot {
+  width: 1cqw;
+  height: 1cqw;
+  border-radius: 50%;
+  background: #ffd24e;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border: 0.14cqw solid black;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 1.1cqw;
+}
+td,
+th {
+  padding: 0.42cqw;
+  border-bottom: 1px solid #ffffff30;
+}
+th {
+  color: #ffcd58;
+}
+.card .chip {
+  text-align: center;
+}
