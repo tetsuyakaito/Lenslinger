@@ -1,7 +1,7 @@
 export const TITLE = 'Lenslinger',
   W = 480,
   H = 270,
-  CAPACITY = 5,
+  CAPACITY = 10,
   RELOAD_MS = 1000
 export type Point = { x: number; y: number }
 export const clamp = (n: number, min = 0, max = 1) => Math.min(max, Math.max(min, n))
@@ -28,13 +28,6 @@ export type Bird = Point & {
   frame: number
 }
 export type Reload = 'manual' | 'palm' | 'flick' | 'auto'
-export const methods: Record<Reload, string> = {
-  manual: 'Manual',
-  palm: 'A · Open palm',
-  flick: 'B · Wrist flick',
-  auto: 'C · Automatic',
-}
-export const trialStats = () => ({ count: 0, ms: 0, unintended: 0, assists: 0 })
 export class Round {
   birds: Bird[] = []
   ammo = CAPACITY
@@ -149,7 +142,7 @@ export class Round {
   }
   fire(aim: Point, hit?: (bird: Bird, aim: Point) => boolean) {
     if (!this.ammo) return null
-    this.ammo--
+    if (!this.practice) this.ammo--
     this.shots++
     if (!this.ammo) this.emptyAt = this.time
     // Prefer the frontmost bird in a crossing.
@@ -182,7 +175,7 @@ export class Round {
     return { points, bird }
   }
   reload() {
-    if (this.ammo === CAPACITY) return false
+    if (this.practice || this.ammo === CAPACITY) return false
     this.reloads++
     this.ammo = CAPACITY
     this.emptyAt = -1

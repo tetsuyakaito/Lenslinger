@@ -1,3 +1,4 @@
+import { Hunter } from './hunter'
 import { surface, brush, landscape, type Ctx } from './landscape'
 import type { Theme } from './themes'
 import { W, H, type Point, type Round, type Bird } from './game'
@@ -159,6 +160,7 @@ export function hitsBird(b: Bird, p: Point) {
   return false
 }
 export class Painter {
+  private hunter = new Hunter()
   layers: ReturnType<typeof landscape>
   atlas = atlas
   private grass = surface(W, 42)
@@ -286,6 +288,7 @@ export class Painter {
       64,
     )
     this.sway(c, t, q)
+    if (!showcase) this.hunter.draw(c, aim, q > 0 ? t - this.pulse : Infinity)
     for (let i = 0; i < this.fx.length; i++) {
       let f = this.fx[i]
       if (f.ttl <= 0) continue

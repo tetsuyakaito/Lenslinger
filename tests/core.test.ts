@@ -4,6 +4,7 @@ import {
   Gesture,
   AimCenter,
   Tracking,
+  TipGuard,
   Calibrator,
   observe,
   bend,
@@ -71,7 +72,7 @@ test('tracking grace, interrupted countdown and reacquisition', () => {
   assert.ok(!tr.update(1050, true, true))
   assert.ok(tr.update(1070, true, true))
 })
-test('only one overlapping hit, capped streak, miss and empty shots', () => {
+test('practice has unlimited ammo, one overlapping hit, capped streak and misses', () => {
   const r = new Round()
   r.practice = true
   r.spawn()
@@ -82,14 +83,11 @@ test('only one overlapping hit, capped streak, miss and empty shots', () => {
   r.fire({ x: 2, y: 2 })
   assert.equal(r.accuracy, 50)
   assert.equal(r.streak, 0)
-  for (let i = 0; i < 3; i++) r.fire({ x: 5, y: 2 })
-  assert.equal(r.fire(p), null)
-  assert.equal(r.shots, CAPACITY)
-  assert.equal(r.accuracy, 20)
-  assert.ok(!r.autoReady())
-  r.step(1.01)
-  assert.ok(r.autoReady())
-  r.reload()
+  for (let i = 0; i < 100; i++) assert.ok(r.fire({ x: 5, y: 2 }))
+  assert.equal(r.shots, 102)
+  assert.equal(r.ammo, CAPACITY)
+  assert.equal(r.emptyAt, -1)
+  assert.equal(r.reload(),false)
   r.streak = 15
   assert.equal(r.fire(p)?.points, 200)
 })
@@ -117,14 +115,14 @@ test('themes share one typed contract and a fixture can override the palette', (
 })
 
 test('steady aim rejects small noise and large intentional movement crosses immediately', () => {
-  const g = new Gesture()
+  const g = new Gesture('middle')
   const aim = (x: number, t: number) => g.feed(pose(0, x), t, standard, 0.26, 'manual').aim.x
   aim(0.5, 0)
   assert.ok(Math.abs(aim(0.505, 33) - 240) < 2)
   assert.ok(Math.abs(aim(0.7, 66) - 90) < 0.1)
 })
 test('previewing aim during countdown never arms a shot', () => {
-  const g = new Gesture()
+  const g = new Gesture('middle')
   const a = g.point(pose(0, 0.31, true), 100, standard, 0.26, 2)
   const b = g.point(pose(0, 0.76), 133, standard, 0.26, 2)
   assert.ok(a.x > b.x + 200)
@@ -132,7 +130,7 @@ test('previewing aim during countdown never arms a shot', () => {
   assert.equal(g.feed(pose(70), 166, standard, 0.26, 'manual').fire, false)
 })
 function sequence() {
-  const g = new Gesture()
+  const g = new Gesture('middle')
   let t = 0
   const feed = (
     p: number,
@@ -194,7 +192,7 @@ test('left and right middle curls work across wrist roll, scale and aspect ratio
   for (const dir of [1, -1])
     for (const a of [0, 30, 45, 60, 100])
       for (const aspect of [4 / 3, 16 / 9]) {
-        const g = new Gesture()
+        const g = new Gesture('middle')
         const samples = [87, 93, 100, 126, 132, 145].map((p, i) => {
           const angle = ((a + 2 * i) * Math.PI) / 180,
             k = 0.1 + i * 0.004
@@ -216,7 +214,7 @@ test('left and right middle curls work across wrist roll, scale and aspect ratio
       }
 })
 test('intentional open palm hold and flick still reload', () => {
-  const g = new Gesture()
+  const g = new Gesture('middle')
   const at = (t: number, open: boolean) => g.feed(pose(0, 0.5, open), t, standard, 0, 'palm')
   at(0, false)
   at(33, true)
@@ -258,6 +256,7 @@ test('bonus awards 500 extra and slow motion never slows reload time', () => {
   assert.equal(r.peak, 5)
   assert.ok(r.gold >= 1)
   assert.ok(r.scale < 0.5)
+  while (r.ammo) r.fire({ x: -70, y: 0 })
   r.step(1.01)
   assert.ok(r.autoReady())
   assert.ok(r.flightTime < 0.51)
@@ -300,7 +299,7 @@ function hand(degrees: number) {
   return m
 }
 test('thumb can touch the middle fingertip without firing, then stay still throughout two shots', () => {
-  const g = new Gesture()
+  const g = new Gesture('middle')
   const fired: number[] = []
   const frames = [90, 90, 90, 90, 90, 90, 125, 135, 140, 150, 110, 90, 95, 125, 125]
   frames.forEach((degrees, i) => {
@@ -314,7 +313,7 @@ test('thumb can touch the middle fingertip without firing, then stay still throu
   assert.deepEqual(fired, [7, 14])
 })
 test('straight finger moving toward wrist and collapsed joints cannot shoot', () => {
-  const g = new Gesture()
+  const g = new Gesture('middle')
   for (let i = 0; i < 9; i++) {
     const m = hand(0)
     if (i > 2) for (const j of [10,11,12]) m[j].y = 1 - m[j].y
@@ -325,7 +324,7 @@ test('straight finger moving toward wrist and collapsed joints cannot shoot', ()
   }
 })
 test('only middle curl controls fire, independent of index bend', () => {
-  const g = new Gesture()
+  const g = new Gesture('middle')
   const events = [0,0,0,0,100,100].map((curl, i) =>
     g.feed({...pose(curl), indexExtended: i < 2}, 33 * i, standard, 0, 'manual').fire)
   assert.deepEqual(events, [false,false,false,false,false,true])
@@ -344,7 +343,7 @@ test('lift raises centre aim by 9% with no horizontal change and preserves both 
 })
 
 test('going from straight to a right angle does not shoot, returning to 90 rearms', () => {
-  const g = new Gesture()
+  const g = new Gesture('middle')
   const frames = [0, 0, 60, 85, 90, 95, 101, 110, 130, 132, 144, 135, 90, 130, 145, 102, 93, 135, 140]
   const fires = frames.map((degrees, i) => {
     const s = observe(hand(degrees), 1)!
@@ -354,7 +353,7 @@ test('going from straight to a right angle does not shoot, returning to 90 rearm
   assert.deepEqual(fires.filter(i => i !== -1), [9,18])
 })
 test('a middle finger bent at the base can curl into the palm without straightening', () => {
-  const g = new Gesture()
+  const g = new Gesture('middle')
   const fired = [0,0,15,55,65,70,0,0,50,60].map((degrees, i) => {
     const m = hand(0)
     m[10] = {x: .45, y: .5, z: -.09}
@@ -369,7 +368,7 @@ test('a middle finger bent at the base can curl into the palm without straighten
   assert.deepEqual(fired.filter(i => i !== -1), [4,9])
 })
 test('moving only the index while the middle stays at rest cannot fire', () => {
-  const g = new Gesture()
+  const g = new Gesture('middle')
   for (let i = 0; i < 8; i++) {
     const m = hand(90)
     if (i >= 3) m[8].z = .24
@@ -385,7 +384,7 @@ test('calibration accepts a 90 degree rest and two partial curls', () => {
   const frames = [92,94,87,89,92,91,90,90,135,135,91,90,132,130,95,93]
   for (const d of frames) c.add(observe(hand(d),1)!)
   assert.ok(c.ready)
-  const g = new Gesture()
+  const g = new Gesture('middle')
   const shots = [95,95,125,127,90,90,130,130].map((d,i) =>
      g.feed(observe(hand(d),1)!, i*33, c.finish(), 0,'manual').fire)
   assert.deepEqual(shots,[false,false,false,true,false,false,false,true])
@@ -414,7 +413,7 @@ test('unstable and out of range centre samples leave the existing height intact'
 })
 
 test('rotating the index alone cannot fire even with the middle already bent toward the wrist', () => {
-  const g = new Gesture()
+  const g = new Gesture('middle')
   for(let i = 0; i < 6; i++) {
     const m = hand(135)
     if (i < 3) m[8].z = -.18
@@ -468,7 +467,7 @@ function frontPose(pulled: boolean, mirror = 1, scale = 1, roll = 0, aspect = 4 
 }
 test('front-facing trigger fires once, stays down and rearms at the pictured rest', () => {
   for (const mirror of [-1,1]) for (const roll of [0,.7,1.4]) for (const aspect of [4/3,16/9]) {
-    const g = new Gesture()
+    const g = new Gesture('middle')
     const shots: number[] = []
     for (const [i,down] of [1,1,0,0,1,0,0,1,1,1,1,1,0,1,1,0,0,1,1].entries()) {
       const s = observe(frontPose(!!down,mirror,.9+i*.02,roll,aspect),aspect)!
@@ -488,7 +487,7 @@ test('front-facing calibration learns two pulls from a shallow index angle', () 
 })
 test('no front-facing shot on reacquisition, collapsed joints or a straight finger', () => {
   for (const bad of ['lost','joint','straight']) {
-    const g = new Gesture()
+    const g = new Gesture('middle')
     for (let i=0; i<7; i++) {
       const m = frontPose(i >= 2)
       if (i === 2 && bad === 'lost') g.reset()
@@ -504,7 +503,7 @@ test('no front-facing shot on reacquisition, collapsed joints or a straight fing
 })
 
 test('turning a fixed bent hand toward the camera cannot pull the trigger', () => {
-  const g = new Gesture()
+  const g = new Gesture('middle')
   for (let i = 0; i < 8; i++) {
     const m = hand(120)
     m[8].z = -.18
@@ -517,4 +516,178 @@ test('turning a fixed bent hand toward the camera cannot pull the trigger', () =
     assert.equal(g.feed(observe(m,1)!,i*33,standard,0,'manual').fire,false)
     if (i === 2) assert.ok(g.armed)
   }
+})
+
+test('Play starts with 10 shots and rejects the eleventh until reload', () => {
+  const r = new Round()
+  assert.equal(r.ammo, 10)
+  const p = {x:0,y:0}
+  for (let i=0;i<10;i++) assert.ok(r.fire(p))
+  assert.equal(r.fire(p),null)
+  assert.equal(r.shots,10)
+  assert.equal(r.reload(),true)
+  assert.equal(r.ammo,10)
+  assert.ok(r.fire(p))
+})
+
+test('sensitivity preserves calibrated centre, edges, lift and default response', () => {
+  const c = {...standard,left:.26,right:.74,top:.14,bottom:.86}
+  for (const sensitivity of [0, 20, 50, 75, 100]) {
+    assert.deepEqual(mapTip({x:.5,y:.5},c,0,sensitivity), {x:240,y:135})
+    for (const lift of [-20,0,9,20]) {
+      let previous = {x:0,y:0}
+      for (let i=0;i<=100;i++) {
+        const tip = {x:1-c.left-(c.right-c.left)*i/100,y:c.top+(c.bottom-c.top)*i/100}
+        const p=mapTip(tip,c,lift,sensitivity)
+        if (sensitivity === 50) assert.deepEqual(p,mapTip(tip,c,lift))
+        assert.ok(p.x >= previous.x && p.y >= previous.y && p.x <= 480 && p.y <= 270)
+        if (!i) assert.deepEqual(p,{x:0,y:0})
+        previous=p
+      }
+      assert.deepEqual(previous,{x:480,y:270})
+    }
+  }
+  const [low,base,high]=[0,50,100].map(v=>mapTip({x:.45,y:.55},c,0,v))
+  assert.ok(low.x<base.x && base.x<high.x && low.y<base.y && base.y<high.y)
+})
+
+function thumbPose(down: boolean, mirror=1, aspect=4/3) {
+  const point = (x:number,y:number) => ({x:.5+mirror*x*.16,y:.5+y*.16*aspect,z:0})
+  const m = Array.from({length:21},()=>point(0,0))
+  m[0]=point(0,1)
+  m[2]=point(-.15,.32)
+  m[3]=point(.02,down ? .05 : -.25)
+  m[4]=point(.25,down ? -.15 : -.66)
+  for(let j=5;j<=8;j++) m[j]=point(.25+(j-5)*.28,0)
+  return observe(m,aspect)!
+}
+test('thumb approaches the straight index without contact and needs two release frames', () => {
+  for (const mirror of [1,-1]) for (const aspect of [4/3,16/9]) for(const sensitivity of [0,50,100]){
+    const g=new Gesture()
+    const shots:number[]=[]
+    for (const [i,pressed] of [1,1,0,0,1,0,0,1,1,1,1,0,1,1,0,0,1,1].entries()) {
+      const s=thumbPose(!!pressed,mirror,aspect)
+      assert.ok(s.indexExtended && s.thumb!.gap > .1)
+      if (g.feed(s,i*33,standard,.26,'palm',9,'thumb',sensitivity).fire) shots.push(i)
+    }
+    assert.deepEqual(shots,[8,17])
+  }
+})
+test('index-only movement and a downward stroke away from the index cannot shoot', () => {
+  for (const field of ['rise','gap'] as const) {
+    const g=new Gesture()
+    for (let i=0;i<6;i++) {
+      const s=thumbPose(i>=2)
+      s.thumb![field]=thumbPose(false).thumb![field]
+      assert.equal(g.feed(s,i*33,standard,0,'palm',0,'thumb').fire,false)
+    }
+  }
+})
+test('both triggers ignore held presses on switching, tracking loss, or an open palm',()=>{
+  for (const trigger of ['thumb','middle'] as const) {
+    const g=new Gesture()
+    let t=0
+    const feed=(pressed:boolean,open=false,mode: 'thumb'|'middle'=trigger)=>
+      g.feed({...pose(pressed?100:0),thumb:thumbPose(pressed).thumb,open},t+=40,standard,0,'palm',0,mode)
+    for(const test of ['switch','loss','gap']) {
+      const before=test==='switch'?(trigger==='thumb'?'middle':'thumb'):trigger
+      feed(false,false,before)
+      feed(false,false,before)
+      assert.ok(g.armed)
+      if(test==='loss')g.reset()
+      if(test==='gap')t+=700
+      for(let i=0;i<4;i++)assert.ok(!feed(true).fire)
+    }
+    feed(false)
+    feed(false)
+    feed(true)
+    let reloads=0
+    for(let i=0;i<24;i++) {
+      const e=feed(true,true)
+      assert.ok(!e.fire)
+      if(e.reload)reloads++
+    }
+    assert.equal(reloads,1)
+    g.reset()
+    for(let i=0;i<10;i++)assert.ok(!feed(true,true).reload)
+    feed(false)
+    feed(false)
+    for(let i=0;i<12;i++)if(feed(false,true).reload)reloads++
+    assert.equal(reloads,2)
+    for(let i=0;i<3;i++)assert.ok(!feed(true).fire)
+  }
+})
+
+test('isolated fingertip flips are ignored but sustained aim and whole-hand sweeps pass', () => {
+  const guard = new TipGuard()
+  const sample = (y: number, joint: number, wrist: number): Sample => ({
+    ...pose(0), tip: {x:.34,y}, indexJoint:{x:.35,y:joint}, wrist:{x:.27,y:wrist},
+  })
+  const centre = sample(.46,.52,.63)
+  const flip = sample(.61,.56,.62)
+  assert.equal(guard.filter(centre, 0), centre)
+  assert.deepEqual(guard.filter(flip, 50).tip, centre.tip)
+  assert.equal(guard.filter(centre, 100), centre)
+  assert.deepEqual(guard.filter(flip, 150).tip, centre.tip)
+  assert.equal(guard.filter(flip, 200), flip)
+  const sweep = sample(.3,.25,.33)
+  assert.equal(guard.filter(sweep, 250), sweep)
+  assert.equal(guard.filter(centre, 600), centre)
+})
+
+test('brief detection loss holds the dot, disarms shooting, and lets countdown continue', () => {
+  const tr = new Tracking()
+  const g = new Gesture()
+  tr.update(0,true,true)
+  tr.update(600,true,true)
+  tr.update(900,true,true)
+  tr.update(1200,true,true)
+  tr.update(1250,false,false)
+  assert.ok(tr.visible(1250))
+  tr.update(1300,true,true)
+  tr.update(1800,true,true)
+  tr.update(2100,true,true)
+  tr.update(2600,true,true)
+  tr.update(2910,true,true)
+  assert.ok(!tr.paused)
+  for(const t of [2950,3000]) {
+    assert.ok(tr.update(t,true,true))
+    g.feed(thumbPose(false),t,standard,.26,'palm')
+  }
+  assert.ok(g.armed)
+  assert.equal(tr.update(3050,false,false),false)
+  g.reset()
+  assert.ok(tr.visible(3170))
+  assert.ok(!tr.visible(3240))
+  assert.ok(tr.update(3250,true,true))
+  for(const t of [3250,3300,3350]) assert.ok(!g.feed(thumbPose(true),t,standard,.26,'palm').fire)
+  tr.update(4200,false,false)
+  assert.ok(tr.paused)
+  tr.update(4300,true,true)
+  tr.update(4400,true,true)
+  assert.ok(tr.paused)
+  tr.update(4500,true,true)
+  assert.ok(!tr.paused)
+})
+
+test('a foreshortened palm can continue aim but cannot initiate tracking, fire or reload', () => {
+  const m = hand(0)
+  m[9] = {...m[0]}
+  assert.equal(observe(m, 1), null)
+  const weak = observe(m, 1, true)!
+  assert.ok(weak.aimOnly && !weak.open && !weak.indexExtended)
+  assert.equal(weak.tip,m[8])
+  assert.equal(weak.thumb,undefined)
+  assert.equal(weak.curl,null)
+  const tr = new Tracking()
+  tr.update(0,true,true)
+  tr.update(100,true,false)
+  assert.ok(!tr.partial(100))
+  tr.update(300,true,false)
+  assert.ok(tr.partial(300))
+  tr.update(350,true,true)
+  assert.ok(!tr.partial(350))
+  m[8] = {...m[0]}
+  assert.equal(observe(m,1,true),null)
+  assert.equal(observe([],1,true),null)
 })

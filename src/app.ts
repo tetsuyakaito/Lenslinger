@@ -6,17 +6,15 @@ import {
   TITLE,
   Round,
   mapPointer,
-  methods,
   levels,
-  trialStats,
   type Point,
-  type Reload,
 } from './game'
 import { themes, themeAt } from './themes'
 import { Painter, hitsBird } from './art'
 import { bar, stats } from './hud'
+import { Tutorial } from './tutorial'
 import { Camera } from './camera'
-import { AimCenter, MAX_LIFT, Calibrator, Gesture, Tracking, standard, observe, type Sample } from './gesture'
+import { AimCenter, MAX_LIFT, Calibrator, Gesture, Tracking, TipGuard, AIM_HOLD_MS, standard, observe, type Sample } from './gesture'
 import { prefs, store } from './settings'
 import { Metrics, qualities } from './metrics'
 import { Sound } from './audio'
@@ -74,22 +72,19 @@ let camera: Camera | undefined,
 let round = new Round(),
   clock = 0,
   aim: Point | null = null,
-  aimAt = 0,
-  lastResult = -1,
-  trial: Reload = 'manual'
+  lastResult = -1
+let lesson: Tutorial | null = null
 let input: 'mouse' | 'hand' = 'mouse'
 type Screen =
   | 'menu'
   | 'select'
   | 'loading'
-  | 'test'
   | 'calibrate'
   | 'error'
   | 'game'
   | 'pause'
   | 'settings'
-  | 'results'
-let testing=false, shots=0, flashUntil=0
+  | 'lesson'
 let sessionDefaults = false
 let centering: AimCenter | null = null
 let liftNotice = ''
@@ -99,8 +94,13 @@ let screen: Screen = 'menu',
   inSession = false,
   ready = false,
   nextReport = 0
-const trials = { palm: trialStats(), flick: trialStats(), auto: trialStats(), manual: trialStats() }
-const mode = () => (round.practice ? trial : prefs.mode)
+const thumb = () => prefs.trigger === 'thumb'
+const instructions = () => thumb()
+  ? 'Point with your index. Raise your thumb, then press it toward your index. Lift to rearm.'
+  : 'Aim with your index. Curl your middle finger toward your palm, then release to rearm.'
+const feedHand = (s: Sample, stamp: number) => gesture.feed(s,stamp,
+  sessionDefaults ? standard : (prefs.cal ?? standard), prefs.smoothing / 100,
+  lesson && lesson.step !== 3 ? 'manual' : 'palm', prefs.lift, prefs.trigger, prefs.sensitivity)
 const btn = (action: string, label: string, primary = false) =>
   '<button class="btn ' +
   (primary ? 'primary' : '') +
@@ -144,10 +144,13 @@ function show(next: Screen, html = '', extra = '') {
     gesture.reset()
     aim = null
   }
-  if (next !== 'game') panel.querySelector('button')?.focus({ preventScroll: true })
+  if (next !== 'game') {
+    const first = next === 'lesson' ? panel.querySelector<HTMLButtonElement>('[data-action=connectLesson]') : null
+    ;(first ?? panel.querySelector('button'))?.focus({ preventScroll: true })
+  }
 }
 function menu() {
-  testing=false
+  lesson = null
   stopCamera()
   input = 'mouse'
   inSession = false
@@ -157,13 +160,14 @@ function menu() {
   perf = new Metrics()
   show(
     'menu',
-    '<section><div class="eyebrow">Middle finger trigger</div><h1 class="title">' +
+    '<section><div class="eyebrow">' + (thumb() ? 'Thumb trigger' : 'Middle finger trigger') + '</div><h1 class="title">' +
       TITLE.slice(0, 4) +
       '<span>' +
       TITLE.slice(4) +
       '</span></h1><div class="stack">' +
-      btn('test','Test curl',true) + btn('play','Play') +
+      btn('play','Play',true) +
       btn('practice', 'Practice') +
+      btn('tutorial', 'How to play') +
       btn('settings', 'Settings') +
       '</div>' +
       (best.score
@@ -183,7 +187,6 @@ function choose(practice: boolean) {
   round = new Round()
   round.practice = practice
   round.level = prefs.level
-  trial = 'manual'
   perf = new Metrics()
   inSession = true
   show(
@@ -192,14 +195,84 @@ function choose(practice: boolean) {
       (practice ? 'Practice range' : 'Choose controls') +
       '</h2><p>' +
       (practice
-        ? 'Try a stationary target first. Switch to moving targets and compare all three reloads.'
-        : 'Aim with your index finger. Curl your middle finger toward your palm to shoot. Or use the mouse to point and click.') +
-      '</p><p>Relax your middle finger until the arc turns green. Hold C to align aim height. Fine-tune with ↑ and ↓.</p><div class="row">' +
+        ? 'Unlimited ammo. Try a stationary target, then switch to moving targets.'
+        : 'You have 10 shots. Show an open palm or press R to reload.') +
+      '</p><p>' + instructions() + ' Or aim and click with a mouse.</p><div class="row">' +
       btn('hands', 'Use camera', true) +
       btn('mouse', 'Use mouse') +
       '</div>' +
       chip('menu', 'Back to title'),
   )
+}
+function tutorial(destination: Tutorial['destination']) {
+  lesson = new Tutorial(destination)
+  if (!camera?.stream?.active) stopCamera()
+  showLesson()
+}
+function showLesson() {
+  if (!lesson) return
+  lessonMouse = null
+  show('lesson', lesson.render(prefs.trigger,!!camera?.stream?.active), 'lesson')
+  lessonFeedback()
+}
+function lessonFeedback() {
+  if (!lesson || screen !== 'lesson') return
+  const {step, mouse, tracked, passed} = lesson
+  const next = panel.querySelector<HTMLButtonElement>('[data-action=nextLesson]')
+  const ok = tracked && passed
+  if (next && next.disabled === ok) {
+    next.disabled = !ok
+    if (ok && document.activeElement === panel.querySelector('[data-action=skip]'))
+      next.focus({preventScroll:true})
+  }
+  const status = el('lessonStatus')
+  status.parentElement!.classList.toggle('passed',ok)
+  const help = !next ? 'Choose your controls · Video stays on this device'
+    : !tracked ? 'Tracking paused · Show your whole hand and wrist in good light.'
+    : ok ? ['On target','Shot registered','Reloaded · You’re ready'][step - 1] + ' ✓'
+    : step === 1 ? 'Hold inside the target'
+    : step === 2 ? mouse ? 'Click the ring' : gesture.armed ? 'Ready · Fire once' : thumb() ? 'Point and raise your thumb' : 'Relax your middle finger'
+    : mouse ? 'Press R or click Reload' : 'Hold your palm open'
+  if (status.textContent !== help) status.textContent = help
+}
+function lessonHand(s: Sample | null, stamp: number, now: number) {
+  if (!lesson || lesson.mouse) return
+  if (!s) gesture.reset()
+  // Ignore early palm holds until the reload exercise actually starts.
+  const event = s ? feedHand(s,stamp) : null
+  if (!lesson.passed && event?.fire && lesson.step === 2) audio.shot(true)
+  if (!lesson.passed && event?.reload && lesson.step === 3) audio.tone(380,650,.12)
+  lesson.update(event?.aim ?? null,now,event?.fire,event?.reload)
+  lessonFeedback()
+}
+function finishLesson(skip: boolean) {
+  if (!lesson) return
+  const {destination, mouse: usingMouse} = lesson
+  lesson = null
+  prefs.tutorialSeen = true
+  store()
+  if (destination === 'menu') return menu()
+  if (skip) stopCamera()
+  choose(destination === 'practice')
+  if (!skip) usingMouse ? mouse() : run()
+}
+let lessonMouse: Point | null = null
+function lessonPointer(e: PointerEvent) {
+  if (!lesson?.mouse || screen !== 'lesson') return
+  const stage = el('lessonStage')
+  const p = mapPointer(e.clientX,e.clientY,stage.getBoundingClientRect())
+  lessonMouse = p
+  const shot = e.type === 'pointerdown' && e.button === 0 && lesson.inside(p)
+  lesson.update(p, performance.now(), shot)
+  lessonFeedback()
+}
+panel.addEventListener('pointermove',lessonPointer)
+panel.addEventListener('pointerdown',lessonPointer)
+function lessonReload() {
+  if (lesson?.mouse && screen === 'lesson' && lesson.step === 3) {
+    lesson.update({x:0,y:0},performance.now(),false,true)
+    lessonFeedback()
+  }
 }
 function stopCamera() {
   camera?.stop()
@@ -229,10 +302,11 @@ function hand(recalibrate = false) {
   input = 'hand'
   show(
     'loading',
-    '<h2>Connecting camera</h2><p>Allow camera access. Video stays on this device. Loading hand tracking…</p>' +
-      (inSession ? btn('mouse', 'Use mouse instead') : '') +
+    '<h2>Connecting camera</h2><p>Allow video in the browser’s camera prompt. Frames stay on this device. Loading hand tracking…</p>' +
+      (lesson ? btn('mouseLesson','Mouse tutorial') + chip('skip','Skip') : inSession ? btn('mouse', 'Use mouse instead') : '') +
       chip('menu', 'Back to title'),
   )
+  const guard = new TipGuard()
   const cam = (camera = new Camera(
     ({ marks, stamp, cost }) => {
       if (camera !== cam) return
@@ -242,28 +316,30 @@ function hand(recalibrate = false) {
       // Slow model startup should not discard all landmarks on modest PCs.
       videoDelayed = now - stamp > 1200
       const aspect = cam.video.videoWidth / cam.video.videoHeight
-      const sample = videoDelayed
+      const allowPartial = screen === 'game' && !centering && !tracking.paused && tracking.visible(now)
+      const observed = videoDelayed
         ? null
-        : observe(marks, Number.isFinite(aspect) && aspect > 0 ? aspect : 4 / 3)
+        : observe(marks, Number.isFinite(aspect) && aspect > 0 ? aspect : 4 / 3, allowPartial)
+      const sample = observed && screen !== 'calibrate' ? guard.filter(observed, stamp) : observed
       if (screen === 'loading') {
-        if(testing) showTest()
+        if (lesson && !recalibrate) showLesson()
         else if (recalibrate) {
           cal = new Calibrator()
           calibrate()
         } else {sessionDefaults=!prefs.cal;run()}
       }
-      if(screen==='test'||screen === 'calibrate') {
+      if (screen === 'lesson') lessonHand(sample,stamp,now)
+      else if (screen === 'calibrate') {
         const middle = el('middle')
         const palm = el('palm')
-        middle.hidden = palm.hidden = !sample || (screen === 'calibrate' && !cal.stage)
+        middle.hidden = palm.hidden = !sample || !cal.stage
         if (sample) {
-          middle.style.left = (1 - marks[12].x) * 100 + '%'
-          middle.style.top = marks[12].y * 100 + '%'
+          middle.style.left = (1 - marks[thumb() ? 4 : 12].x) * 100 + '%'
+          middle.style.top = marks[thumb() ? 4 : 12].y * 100 + '%'
           palm.style.left = (1 - (marks[0].x + marks[9].x) / 2) * 100 + '%'
           palm.style.top = (marks[0].y + marks[9].y) * 50 + '%'
         } else cal.interrupt()
-        if(screen==='test') testCurl(sample, stamp, now)
-        else feedCalibration(sample)
+        feedCalibration(sample)
       } else if (screen === 'game') track(sample, stamp, now)
     },
     (reason) => {
@@ -274,7 +350,7 @@ function hand(recalibrate = false) {
           reason +
           '</p><div class="row">' +
           btn('retry', 'Retry') +
-          (inSession ? btn('mouse', 'Use mouse', true) : '') +
+          (lesson ? btn('mouseLesson','Mouse tutorial',true) + chip('skip','Skip') : inSession ? btn('mouse', 'Use mouse', true) : '') +
           '</div>' +
           chip('menu', 'Back to title'),
       )
@@ -282,55 +358,21 @@ function hand(recalibrate = false) {
   ))
   void cam.start()
 }
-function showTest(){
-  shots=0
-  flashUntil=0
-  show('test',
-    '<h2>Test curl</h2><p>Aim with your index. Pull your middle finger toward your palm to fire once. Return to your resting pose to rearm.</p>'+
-    '<div id="guide" class="demo"><canvas id="preview" width="480" height="360"></canvas>'+
-    '<i id="tip" class="dot" hidden></i><i id="middle" class="dot" hidden></i><i id="palm" class="dot" hidden></i></div>'+
-    '<div class="key"><span>Index</span><span>Middle</span><span>Palm</span></div>'+
-    '<div id="signal"><b id="state">Looking for hand</b><b id="n">0 shots</b></div>'+
-    '<div class="row">'+btn('startLive','Play',true)+btn('tryLive','Practice')+'</div>'+
-    '<div class="row">'+chip('clear','Reset count')+chip('menu','Stop camera')+'</div>', 'cameraSetup tester')
-}
-function testCurl(s:Sample|null,stamp:number,now:number){
-  const tip=el('tip'),state=el('state')
-  tip.hidden=!s
-  if(!s){
-    gesture.reset()
-    state.textContent=videoDelayed?'Video delayed':'Show your whole hand'
-    state.style.color='#ffcc68'
-    return
-  }
-  tip.style.left=(1-s.tip.x)*100+'%'
-  tip.style.top=s.tip.y*100+'%'
-  const event=gesture.feed(s,stamp,prefs.cal??standard,prefs.smoothing/100,'manual',prefs.lift)
-  if(event.fire){
-    shots++
-    flashUntil=now+240
-    audio.shot(true)
-    el('n').textContent=shots+(shots===1?' shot':' shots')
-  }
-  state.style.color=gesture.armed?'#71f5c0':'#ffcc68'
-  const label = now < flashUntil ? 'Shot!' : gesture.armed ? 'Ready · Curl to fire' : 'Release to rearm'
-  state.textContent = s.curl === null ? 'Tracking unclear · tilt wrist' : label + ' · ' + Math.round(gesture.progress * 100) + '%'
-}
 function calibrate() {
   show(
     'calibrate',
     '<h2>Calibrate · ' +
       (1 + cal.stage) +
-      '/2</h2><p>' +
+      (thumb() ? '/1</h2><p>' : '/2</h2><p>') +
       [
         'Move the yellow index dot left and right, then up and down. Cover your comfortable range.',
         'Point with your index. Hold your middle finger at rest, then pull it toward your palm and release twice.',
       ][cal.stage] +
       '</p><div class="demo" id="guide"><canvas id="preview" width="400" height="300"></canvas><div id="reach" hidden></div><i class="dot" id="tip" hidden></i><i class="dot" id="palm" hidden style="background:#ff7ca3"></i><i class="dot" id="middle" hidden style="background:#57f2ca"></i></div><p id="progress">Looking for a hand…</p><div class="row">' +
       (inSession ? btn('mouse', 'Use mouse') : '') +
-      btn('next', cal.stage === 1 ? (inSession ? 'Finish' : 'Save') : 'Next', true) +
+      btn('next', thumb() || cal.stage === 1 ? (inSession ? 'Finish' : 'Save') : 'Next', true) +
       '</div><div class="row">' +
-      (inSession ? chip('defaults', 'Use default range') : '') +
+      (lesson ? chip('lessonReturn','Keep current range') + chip('skip','Skip') : inSession ? chip('defaults', 'Use default range') : '') +
       chip('restartCal', 'Start over') +
       chip('menu', 'Back to title') +
       '</div>',
@@ -370,29 +412,29 @@ function feedCalibration(s: Sample | null) {
 }
 function track(s: Sample | null, stamp: number, now: number) {
   const c = sessionDefaults ? standard : (prefs.cal ?? standard)
-  // Hand presence alone drives the countdown.
-  const ok = tracking.update(now, !!s, !!s)
-  ready = !!s && ok
+  const full = !!s && !s.aimOnly
+  const ok = tracking.update(now, !!s, full)
+  ready = full && ok
   if (centering) {
     centering.add(s, stamp, c)
     aim = null
     return
   }
   if (!s) {
-    gesture.reset()
-    aim = null
+    // A missed frame disarms immediately, even while the last dot is visible.
+    gesture.reset(tracking.visible(now))
+    if (!tracking.visible(now)) aim = null
     return
   }
-  if (!ok) {
-    aim = gesture.point(s, stamp, c, prefs.smoothing / 100, prefs.lift)
-    aimAt = now
+  if (s.aimOnly) gesture.reset(true)
+  if (!ready) {
+    aim = gesture.point(s, stamp, c, prefs.smoothing / 100, prefs.lift,prefs.sensitivity)
     return
   }
-  const event = gesture.feed(s, stamp, c, prefs.smoothing / 100, mode(), prefs.lift)
+  const event = feedHand(s,stamp)
   aim = event.aim
-  aimAt = now
   if (event.fire) shoot(event.aim, event.stamp)
-  else if (event.reload) reload(true)
+  else if (event.reload) reload()
 }
 function paused() {
   return screen !== 'game' || !!centering || (input === 'hand' && tracking.paused)
@@ -408,32 +450,28 @@ function shoot(p: Point, stamp: number) {
   art.shot(result.bird ?? p, result.points, clock, 6 + perf.quality * 5, result.bird?.golden)
   refresh()
 }
-function reload(recognized = false) {
-  if (paused()) return
-  const log = trials[mode()]
-  if (round.practice) {
-    if (round.ammo === 0) {
-      if (recognized) {
-        log.ms += 1000 * (round.time - round.emptyAt)
-        log.count++
-      } else log.assists++
-    } else if (recognized) log.unintended++
-  }
-  if (recognized && round.ammo > 0) return
+function reload() {
+  if (paused() || round.practice) return
   if (round.reload()) audio.tone(380, 650, 0.12)
   refresh()
 }
 function refresh() {
   stats(round)
+  if (round.practice) return
   const reload = el('reload')
   reload.classList.toggle('empty', !round.ammo)
   reload.textContent = round.ammo ? 'Reload · R' : 'Empty · Reload'
-  if (round.practice) {
-    const log = trials[trial]
-    el('times').textContent = log.count
-      ? Math.round(log.ms / log.count) + ' ms · ' + log.count + ' runs'
-      : 'No runs'
-  }
+}
+function sensitivityControl() {
+  return '<div class="sensitivity"><label><span>Aim sensitivity <output for="sensitivity" id="sensitivityValue">' +
+    prefs.sensitivity + '</output></span><input type="range" id="sensitivity" min="0" max="100" value="' +
+    prefs.sensitivity + '"></label>' + chip('resetSensitivity','Reset to 50') + '</div>'
+}
+function setSensitivity(value: number) {
+  prefs.sensitivity = value
+  ;(el('sensitivity') as HTMLInputElement).value = String(value)
+  el('sensitivityValue').textContent = String(value)
+  store()
 }
 function run() {
   if (input === 'hand') {
@@ -442,61 +480,12 @@ function run() {
     ready = false
   }
   show('game')
-  hud.innerHTML =
-    bar +
-    '<button id="reload" class="reload" data-action="reload"></button>' +
-    (round.practice
-      ? '<section class="drill plate"><button data-action="move">' +
-        (round.moving ? 'Moving' : 'Stationary') +
-        '</button><select aria-label="Trial reload" id="trial">' +
-        Object.entries(methods)
-          .map(
-            ([key, label]) =>
-              '<option value="' +
-              key +
-              '" ' +
-              (key === trial ? 'selected' : '') +
-              '>' +
-              label +
-              '</option>',
-          )
-          .join('') +
-        '</select><span id="times"></span><button data-action="results">Compare</button></section>'
-      : '')
+  hud.innerHTML = bar + (round.practice
+    ? '<section class="drill plate"><button data-action="move">' +
+      (round.moving ? 'Moving' : 'Stationary') + '</button></section>' +
+      (input === 'hand' ? '<section class="drill plate">' + sensitivityControl() + '</section>' : '')
+    : '<button id="reload" class="reload" data-action="reload"></button>')
   refresh()
-}
-function results() {
-  show(
-    'results',
-    '<h2>Reload trials</h2><p>Empty five shots. A · Point with the other fingers tucked, then hold your palm open. B · Flick your wrist upward with index extended. C · Wait one second.</p><p>Early gestures are flagged, not counted as successful reloads. Manual assists are excluded from mean times.</p><table><tr><th>Method</th><th>Runs</th><th>Mean</th><th>Early</th><th>Assists</th></tr>' +
-      (['palm', 'flick', 'auto'] as Reload[])
-        .map((k) => {
-          const a = trials[k]
-          return (
-            '<tr><td>' +
-            methods[k].slice(4) +
-            '</td><td>' +
-            a.count +
-            '</td><td>' +
-            (a.count ? Math.round(a.ms / a.count) + ' ms' : '—') +
-            '</td><td>' +
-            a.unintended +
-            '</td><td>' +
-            a.assists +
-            '</td></tr>'
-          )
-        })
-        .join('') +
-      '</table>' +
-      (trials.palm.count && trials.flick.count && trials.auto.count
-        ? '<p>Choose the default for Play</p><div class="row">' +
-          chip('use-palm', 'A · Palm') +
-          chip('use-flick', 'B · Flick') +
-          chip('use-auto', 'C · Auto') +
-          '</div>'
-        : '<p>Complete all three to choose a default. The manual button always works.</p>') +
-      btn('resume', 'Return to practice', true),
-  )
 }
 function pause() {
   show(
@@ -538,6 +527,9 @@ function settings() {
   show(
     'settings',
     '<h2>Settings</h2>' +
+      '<label>Shoot gesture<select id="trigger"><option value="thumb">Thumb</option><option value="middle"' +
+      (thumb() ? '' : ' selected') + '>Middle-finger curl</option></select></label>' +
+      sensitivityControl() +
       select('level', 'Difficulty', levels, prefs.level) +
       select('quality', 'Graphics', qualities, prefs.quality) +
       range('smoothing', 'Aim smoothing', 80) +
@@ -552,7 +544,7 @@ function settings() {
       toggle('diag', 'Diagnostics') +
       '<div class="row">' +
       chip('reset', 'Recalibrate camera') +
-      chip('manual', 'Reload · ' + methods[prefs.mode] + ' ↺') +
+      '<span>Open palm or R to reload</span>' +
       '</div>' +
       btn('back', 'Done', true),
     'settings',
@@ -561,23 +553,18 @@ function settings() {
 function back() {
   if (screen === 'game') pause()
   else if (screen === 'settings') inSession ? pause() : menu()
-  else if (screen === 'pause' || screen === 'results') run()
+  else if (screen === 'pause') run()
   else if (screen !== 'menu') menu()
-}
-function changeTrial(value: Reload) {
-  const moving = round.moving
-  trial = value
-  round = new Round()
-  round.practice = true
-  round.moving = moving
-  round.level = prefs.level
-  gesture.reset()
-  run()
 }
 document.addEventListener('input', (e) => {
   const node = e.target as HTMLInputElement
+  if (node.id === 'sensitivity') return setSensitivity(+node.value)
   if (screen === 'settings') {
     switch (node.id) {
+      case 'trigger':
+        prefs.trigger = node.value === 'middle' ? 'middle' : 'thumb'
+        gesture.reset()
+        break
       case 'level':
         prefs.level = round.level = +node.value
         break
@@ -604,16 +591,50 @@ document.addEventListener('input', (e) => {
     store()
   }
 })
-document.addEventListener('change', (e) => {
-  const n = e.target as HTMLSelectElement
-  if (n.id === 'trial') changeTrial(n.value as Reload)
-})
 document.addEventListener('click', (event) => {
   const node = (event.target as Element).closest<HTMLButtonElement>('[data-action]')
   const action = node?.dataset.action
   if (!node || !action) return
   audio.start(prefs.mute ? 0 : prefs.volume)
   switch (action) {
+    case 'resetSensitivity':
+      setSensitivity(50)
+      break
+    case 'tutorial':
+      tutorial('menu')
+      break
+    case 'connectLesson':
+      hand()
+      break
+    case 'lessonCal':
+      hand(true)
+      break
+    case 'lessonReturn':
+      forceCalibration = false
+      showLesson()
+      break
+    case 'skip':
+      finishLesson(true)
+      break
+    case 'mouseLesson':
+      if (!lesson) break
+      stopCamera()
+      input = 'mouse'
+      lesson.mouse = true
+      lesson.step = 1
+      showLesson()
+      break
+    case 'lessonReload':
+      lessonReload()
+      break
+    case 'nextLesson':
+      if (!lesson?.passed || !lesson.tracked) break
+      if (lesson.step === 3) finishLesson(false)
+      else {
+        lesson.step++
+        showLesson()
+      }
+      break
     case 'scene':
       theme = themes[(themes.indexOf(theme) + 1) % themes.length]
       menu()
@@ -624,33 +645,19 @@ document.addEventListener('click', (event) => {
       node.textContent = prefs.mute ? 'Sound off' : 'Sound on'
       store()
       break
-    case 'test':
-      testing=true
-      hand()
-      break
-    case 'clear':
-      shots=0
-      flashUntil=0
-      el('n').textContent='0 shots'
-      break
-    case 'startLive':
-    case 'tryLive':
-      testing=false
-      choose(action==='tryLive')
-      sessionDefaults=!prefs.cal
-      run()
-      break
     case 'play':
     case 'practice':
+      if (!prefs.tutorialSeen) return tutorial(action)
       choose(action === 'practice')
       break
     case 'next':
       if (cal.ready) {
-        if (cal.stage === 1) {
-          prefs.cal = cal.finish()
+        if (thumb() || cal.stage === 1) {
+          prefs.cal = thumb() ? { ...(prefs.cal ?? standard), ...cal.box } : cal.finish()
           store()
           forceCalibration = false
-          if (inSession) run()
+          if (lesson) showLesson()
+          else if (inSession) run()
           else {
             stopCamera()
             input = 'mouse'
@@ -673,7 +680,6 @@ document.addEventListener('click', (event) => {
       hand(true)
       break
     case 'mouse':
-      testing=false
       mouse()
       break
     case 'menu':
@@ -697,11 +703,6 @@ document.addEventListener('click', (event) => {
       sessionDefaults = true
       run()
       break
-    case 'manual':
-      prefs.mode = 'manual'
-      store()
-      settings()
-      break
     case 'back':
     case 'resume':
       back()
@@ -714,16 +715,6 @@ document.addEventListener('click', (event) => {
       break
     case 'reload':
       reload()
-      break
-    case 'results':
-      results()
-      break
-    case 'use-palm':
-    case 'use-flick':
-    case 'use-auto':
-      prefs.mode = action.slice(4) as Reload
-      store()
-      run()
       break
   }
 })
@@ -771,12 +762,11 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.repeat) return
   if (e.key === 'Escape') back()
-  if (screen === 'game' && e.key.toLowerCase() === 'r') reload()
+  if (e.key.toLowerCase() === 'r') screen === 'game' ? reload() : lessonReload()
 })
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     if (screen === 'game') pause()
-    else if(screen==='test')menu()
     void audio.ctx?.suspend()
   } else if (audio.ctx) void audio.ctx.resume()
 })
@@ -807,19 +797,32 @@ class Meadow extends Phaser.Scene {
     menu()
   }
   update(_time: number, ms: number) {
-    if ((screen === 'calibrate'||screen==='test') && camera && camera.video.readyState >= 2) {
+    if (screen === 'calibrate' && camera && camera.video.readyState >= 2) {
       const preview = el('preview') as HTMLCanvasElement
       preview.getContext('2d')?.drawImage(camera.video, 0, 0, preview.width, preview.height)
     }
     const now = performance.now()
+    if (screen === 'lesson' && lesson) {
+      const video = document.getElementById('lessonVideo') as HTMLCanvasElement | null
+      if (video && camera && camera.video.readyState >= 2) {
+        video.getContext('2d')?.drawImage(camera.video,0,0,video.width,video.height)
+      }
+      if (video && lesson.tracked && now - lastResult > 500) lessonHand(null,now,now)
+      if (lesson.mouse && lessonMouse && lesson.step === 1 && !lesson.passed) {
+        lesson.update(lessonMouse,now)
+        lessonFeedback()
+      }
+    }
     perf.frame(now, prefs.quality)
     const dt = Math.min(0.1, ms / 1000),
       game = screen === 'game'
-    if (game && input === 'hand' && now - lastResult > tracking.grace) {
-      tracking.update(now, false, false)
-      gesture.reset()
-      ready = false
-      aim = null
+    if (game && input === 'hand') {
+      if (now - lastResult > AIM_HOLD_MS) {
+        tracking.update(now, false, false)
+        gesture.reset()
+        ready = false
+      }
+      if (!tracking.visible(now)) aim = null
     }
     const step = paused() ? 0 : dt
     if (prefs.reduce) round.slow = 0
@@ -827,7 +830,6 @@ class Meadow extends Phaser.Scene {
     clock += tick
     if (step) {
       if (round.step(step) && !round.practice) audio.tone(165, 84, 0.1, 0.04)
-      if (mode() === 'auto' && round.autoReady()) reload(true)
     }
     if (game) {
       if (centering) {
@@ -840,24 +842,17 @@ class Meadow extends Phaser.Scene {
             ? videoDelayed
               ? 'Slow camera · Close other video apps'
               : 'Show your hand to aim'
+            : tracking.started ? 'Hand found · Resuming'
             : 'Aim now · Starting in ' +
                 Math.max(1, Math.ceil((tracking.countdown - now + tracking.stable) / 1000)),
         )
-      else if (input === 'hand' && (!ready || now - aimAt > tracking.grace))
-        message('Hand out of view')
+      else if (input === 'hand' && !tracking.visible(now))
+        message('Tracking lost · Keep your wrist in view')
+      else if (input === 'hand' && tracking.partial(now))
+        message('Aim only · Turn your wrist slightly to shoot')
       else if (input === 'hand' && now < liftUntil) message(liftNotice)
-      else if (round.practice && input === 'mouse' && (trial === 'palm' || trial === 'flick'))
-        message('Pause → Switch to camera to try this gesture')
       else if (round.slow > 0) message('Slow motion' + (!round.ammo ? ' · Reload' : ''))
-      else if (!round.ammo)
-        message(
-          {
-            palm: 'Point, then open and hold your palm',
-            flick: 'Flick your wrist upwards',
-            auto: 'Reloading…',
-            manual: 'Press R or click Reload',
-          }[mode()],
-        )
+      else if (!round.ammo) message(input === 'hand' ? 'Show an open palm or press R' : 'Press R or click Reload')
       else message('')
     }
     if (now > nextReport) {

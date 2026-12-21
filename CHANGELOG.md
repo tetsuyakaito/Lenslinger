@@ -1,5 +1,14 @@
 # Release history
 
+## [0.4.0](https://github.com/tetsuyakaito/Lenslinger/releases/tag/v0.4.0) · Thumb controls and tutorial
+
+- Thumb shooting is now the default. Middle-finger curl is still available in Settings.
+- Play has 10 shots per reload. Show an open palm, press R, or use the Reload button. Practice has unlimited ammo.
+- A replayable camera or mouse tutorial teaches aiming, shooting, and reloading.
+- Camera aim sensitivity is adjustable from 0 to 100, with 50 as the default.
+- A pixel-art hunter follows the crosshair and reacts when you fire.
+- Hand tracking filters brief vertical jumps and holds aim through short tracking gaps without firing.
+
 ## [0.3.0](https://github.com/tetsuyakaito/Lenslinger/releases/tag/v0.3.0) · Front-facing trigger
 
 - Recognize a trigger pull when a bent middle finger moves toward the palm even if the index points into the camera.

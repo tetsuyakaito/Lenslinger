@@ -1,4 +1,5 @@
 import { W, H, clamp, type Point, type Reload } from './game'
+export type Trigger = 'thumb' | 'middle'
 export type Mark = Point & { z: number }
 export type Calibration = {
   left: number
@@ -17,14 +18,24 @@ export const standard: Calibration = {
   fullCurl: 1,
 }
 export const MAX_LIFT = 20
-export function mapTip(p: Point, c: Calibration, lift = 0): Point {
+// Apply gain after calibration and lift. Below 50, blend back to the
+// original endpoints near the edges so the entire screen stays reachable.
+function gain(value: number, sensitivity: number) {
+  if (sensitivity === 50) return value
+  const offset = value - .5
+  const factor = sensitivity < 50
+    ? 1 - (50 - sensitivity) / 100 * (1 - 4 * offset * offset)
+    : sensitivity / 50
+  return clamp(.5 + offset * factor)
+}
+export function mapTip(p: Point, c: Calibration, lift = 0, sensitivity = 50): Point {
   const y = clamp((p.y - c.top) / (c.bottom - c.top))
   // Keep the correction constant across most of the field. Taper it near
   // the edges so both the top and bottom of the screen remain reachable.
   const edge = Math.min(1, y / 0.25, (1 - y) / 0.25)
   return {
-    x: clamp((1 - p.x - c.left) / (c.right - c.left)) * W,
-    y: (y - (edge * clamp(lift, -MAX_LIFT, MAX_LIFT)) / 100) * H,
+    x: gain(clamp((1 - p.x - c.left) / (c.right - c.left)), sensitivity) * W,
+    y: gain(y - (edge * clamp(lift, -MAX_LIFT, MAX_LIFT)) / 100, sensitivity) * H,
   }
 }
 // Compare directions in camera space, correcting the video aspect ratio.
@@ -40,6 +51,8 @@ export function bend(m: Mark[], i: number, aspect = 4 / 3) {
 }
 export type Sample = {
   tip: Point
+  indexJoint?: Point
+  aimOnly?: boolean
   wrist: Point
   indexExtended: boolean
   palmTravel: number
@@ -47,15 +60,20 @@ export type Sample = {
   curl: number | null
   // In a front view the index angle can stay small even on a full pull.
   front?: { gap: number; flex: number; squeeze: number; angleCurl: number }
+  thumb?: { height: number; gap: number; rise: number }
   open: boolean
 }
-export function observe(m: Mark[], aspect: number): Sample | null {
-  if (
-    m.length !== 21 ||
-    m.some((p) => !Number.isFinite(p.x + p.y + p.z)) ||
-    Math.hypot(m[0].x - m[9].x, m[0].y - m[9].y) < 0.045
-  )
-    return null
+export function observe(m: Mark[], aspect: number, allowPartial = false): Sample | null {
+  if (m.length !== 21 || m.some(p => !Number.isFinite(p.x + p.y + p.z))) return null
+  if (Math.hypot(m[0].x - m[9].x, m[0].y - m[9].y) < .045) {
+    // A side view can superimpose the wrist and middle knuckle. Continue
+    // an existing aim only if the index still spans a visible distance.
+    if (!allowPartial || Math.hypot(m[8].x - m[0].x, m[8].y - m[0].y) < .045) return null
+    return {
+      tip: m[8], indexJoint: m[6], wrist: m[0], aimOnly: true,
+      indexExtended: false, open: false, angle: null, curl: null, palmTravel: 0,
+    }
+  }
   // Landmarks use image-width units for depth. Use those units for all three axes.
   const dist = (a: Mark, b: Mark) => Math.hypot(a.x - b.x, (a.y - b.y) / aspect, a.z - b.z)
   const length = dist(m[0], m[9])
@@ -88,14 +106,25 @@ export function observe(m: Mark[], aspect: number): Sample | null {
   ) / Math.max(segments[0], .5 * length)
   const squeeze = clamp(Math.min((1.2 - gap) / .8, (flex - 30) / 70))
   const valid = joints && path < 2.5 * length
+  // Compare thumb to the base of the index and to the nearest part of
+  // the pointing finger. Distances are in palm lengths, on either hand.
+  const thumb = dist(m[3],m[4]) > .04 * length && dist(m[5],m[8]) > .15 * length
+    ? {
+        height: (m[5].y - m[4].y) / aspect / length,
+        gap: Math.min(...[5,6,7,8].map(i => dist(m[4],m[i]))) / length,
+        rise: (m[2].y - m[4].y) / aspect / length,
+      }
+    : undefined
   return {
+    thumb,
     palmTravel,
     angle: valid ? angle : null,
     curl: valid ? Math.max(angleCurl, squeeze) : null,
     front: valid ? { gap, flex, squeeze, angleCurl } : undefined,
     tip: m[8],
+    indexJoint: m[6],
     wrist: m[0],
-    indexExtended: bend(m, 5, aspect) < 65, // Used only for reload gestures.
+    indexExtended: bend(m, 5, aspect) < 65,
     open: [9, 13, 17].every((i) => bend(m, i, aspect) < 30),
   }
 }
@@ -207,6 +236,12 @@ export class Gesture {
   previousTime = -Infinity
   private above = 0
   private below = 0
+  constructor(private activeTrigger: Trigger = 'thumb') {}
+  private raised?: Sample['thumb']
+  // A tracking dropout is not a palm release. Clear the latch only after
+  // two tracked non-palm samples, even across a reset.
+  private palmLatched = false
+  private palmRelease = 0
   private restTravel = 0
   private restFront?: Sample['front']
   progress = 0
@@ -215,39 +250,83 @@ export class Gesture {
   private lastSample = -Infinity
   armed = false
   last: Point | null = null
-  closed = false
   start = -1
   lastFire = -Infinity
   origin: Point | null = null
   since = 0
-  reset() {
+  reset(keepAim = false) {
     this.above = this.below = this.progress = 0
+    this.raised = undefined
+    this.palmRelease = 0
     this.anchor = null
     this.lastSample = -Infinity
     this.armed = false
-    this.last = null
+    if (!keepAim) this.last = null
     this.origin = null
     this.start = -1
-    this.closed = false
     this.lastFire = -Infinity
   }
-  point(s: Sample, stamp: number, c: Calibration, smoothing: number, lift: number) {
-    this.last = stabilize(mapTip(s.tip, c, lift), this.last, smoothing, stamp - this.previousTime)
+  point(s: Sample, stamp: number, c: Calibration, smoothing: number, lift: number, sensitivity = 50) {
+    this.last = stabilize(mapTip(s.tip, c, lift, sensitivity), this.last, smoothing, stamp - this.previousTime)
     this.previousTime = stamp
     return this.last
   }
-  feed(s: Sample, stamp: number, c: Calibration, smoothing: number, mode: Reload, lift = 0) {
+  feed(s: Sample, stamp: number, c: Calibration, smoothing: number, mode: Reload, lift = 0,
+    trigger: Trigger = this.activeTrigger, sensitivity = 50) {
+    if (trigger !== this.activeTrigger) {
+      this.reset()
+      this.activeTrigger = trigger
+    }
     if (stamp <= this.lastSample) return { aim: this.last!, stamp, fire: false, reload: false }
-    if (stamp - this.lastSample > 650) this.reset()
+    if (stamp - this.lastSample > 650) this.reset(stamp - this.previousTime <= AIM_HOLD_MS)
     this.lastSample = stamp
     const prev = this.last
-    let aim = this.point(s, stamp, c, smoothing, lift)
+    let aim = this.point(s, stamp, c, smoothing, lift, sensitivity)
     let fire = false,
       reload = false
     const travel = c.fullCurl - c.restCurl
     const closeAt = Math.max(.33, c.restCurl + .5 * travel)
     const releaseAt = Math.min(closeAt - .09, Math.max(.25, c.restCurl + .25 * travel))
-    if (s.curl === null || s.angle === null) {
+    // Give a palm exclusive priority, even with a thumb close to the index.
+    if (s.open && s.indexExtended) {
+      this.armed = false
+      this.raised = undefined
+      this.above = this.below = this.progress = 0
+      this.anchor = null
+      this.palmRelease = 0
+      if (this.start < 0) this.start = stamp
+      if (mode === 'palm' && !this.palmLatched && stamp - this.start >= 280) {
+        this.palmLatched = true
+        reload = true
+      }
+      return { aim, stamp, fire: false, reload }
+    }
+    this.start = -1
+    if (this.palmLatched && ++this.palmRelease >= 2) this.palmLatched = false
+    if (trigger === 'thumb') {
+      const thumb = s.thumb
+      if (!thumb || !s.indexExtended) {
+        this.armed = false
+        this.raised = undefined
+        this.above = this.below = this.progress = 0
+      } else {
+        const up = thumb.height >= .32 && thumb.rise >= .35 && thumb.gap >= .42
+        this.above = up ? this.above + 1 : 0
+        if (this.above >= 2) {
+          if (!this.armed || !this.raised || thumb.height > this.raised.height)
+            this.raised = thumb
+          this.armed = true
+        }
+        // Require both a downward stroke and closing the gap. Moving just
+        // the index or translating the whole hand cannot supply both.
+        const rest = this.raised
+        const stroke = rest ? Math.min(rest.height - thumb.height, rest.rise - thumb.rise) : 0
+        const approach = rest ? rest.gap - thumb.gap : 0
+        this.progress = clamp(Math.min(stroke / .36, approach / .22))
+        const pressed = thumb.height < .24 && stroke >= .18 && approach >= .11
+        this.below = this.armed && pressed ? this.below + 1 : 0
+      }
+    } else if (s.curl === null || s.angle === null) {
       // An obscured joint must not interrupt aim or count as a press.
       this.armed = false
       this.above = this.below = this.progress = 0
@@ -288,52 +367,73 @@ export class Gesture {
       this.anchor = null
       fire = true
       this.lastFire = stamp
-      this.closed = false
       this.start = -1
       this.origin = null
     }
-    // Require a separate deliberate action after returning to a pointing pose.
-    if (stamp - this.lastFire > 380 && s.indexExtended) {
-      if (!s.open) {
-        this.closed = true
-        this.start = -1
+    // Keep the original optional flick recognizer separate from the palm.
+    if (mode === 'flick' && stamp - this.lastFire > 380 && s.indexExtended) {
+      if (!this.origin || stamp - this.since > 190) {
+        this.origin = s.wrist
+        this.since = stamp
+      } else if (this.origin.y - s.wrist.y > .16 && Math.abs(this.origin.x - s.wrist.x) < .11) {
+        reload = true
+        this.origin = null
+        this.lastFire = stamp
       }
-      if (mode === 'palm' && s.open && s.curl !== null && s.curl <= releaseAt && this.closed) {
-        if (this.start < 0) this.start = stamp
-        if (stamp - this.start >= 280) {
-          reload = true
-          this.closed = false
-          this.start = -1
-        }
-      }
-      if (mode === 'flick') {
-        if (!this.origin || stamp - this.since > 190) {
-          this.origin = s.wrist
-          this.since = stamp
-        } else if (this.origin.y - s.wrist.y > 0.16 && Math.abs(this.origin.x - s.wrist.x) < 0.11) {
-          reload = true
-          this.origin = null
-          this.lastFire = stamp
-        }
-      }
-    } else {
-      this.origin = null
-      this.start = -1
-    }
+    } else this.origin = null
     return { aim, stamp, fire, reload }
   }
 }
+// Keep the last crosshair briefly, never a trigger state or a live shot.
+export const AIM_HOLD_MS = 220
+
+export class TipGuard {
+  private accepted?: Sample
+  private stamp = -Infinity
+  private pendingY?: number
+
+  filter(s: Sample, stamp: number): Sample {
+    const last = this.accepted
+    if (last && stamp - this.stamp <= AIM_HOLD_MS && last.indexJoint && s.indexJoint) {
+      // A sudden vertical flip of the tip without matching motion in the
+      // finger or wrist needs a second sample. Coherent sweeps pass immediately.
+      const dy = s.tip.y - last.tip.y
+      const jump = Math.abs(dy)
+      if (jump > .055 && Math.abs(s.wrist.y - last.wrist.y) < jump * .5 &&
+          Math.abs(s.indexJoint.y - last.indexJoint.y) < jump * .6 &&
+          (this.pendingY === undefined || (this.pendingY - last.tip.y) * dy <= 0)) {
+        this.pendingY = s.tip.y
+        return { ...s, tip: last.tip }
+      }
+    }
+    this.pendingY = undefined
+    this.accepted = s
+    this.stamp = stamp
+    return s
+  }
+}
+
 export class Tracking {
   last = -Infinity
   stable = -1
   paused = true
+  started = false
+  private interrupted = false
+  private lastFull = -Infinity
+  partial(now: number) {
+    return this.visible(now) && now - this.lastFull > AIM_HOLD_MS
+  }
+  visible(now: number) {
+    return now - this.last <= AIM_HOLD_MS
+  }
   constructor(
     public grace = 850,
     public countdown = 2000,
   ) {}
   update(now: number, valid: boolean, extended: boolean) {
     if (!valid) {
-      this.stable = -1
+      this.interrupted = true
+      if (now - this.last > 130) this.stable = -1
       if (now - this.last >= this.grace) this.paused = true
       return false
     }
@@ -341,11 +441,15 @@ export class Tracking {
       this.paused = true
       this.stable = -1
     }
+    if (this.interrupted && now - this.last > 130) this.stable = -1
+    this.interrupted = false
     this.last = now
+    if (extended) this.lastFull = now
     if (!this.paused) return true
     if (!extended) this.stable = -1
     else if (this.stable < 0) this.stable = now
-    else if (now - this.stable >= this.countdown) {
+    else if (now - this.stable >= (this.started ? Math.min(180, this.countdown) : this.countdown)) {
+      this.started = true
       this.paused = false
       this.stable = -1
     }

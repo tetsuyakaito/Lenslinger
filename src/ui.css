@@ -216,7 +216,7 @@ select:hover {
   align-items: center;
   gap: 0.62cqw;
   bottom: 1.8cqw;
-  left: 16cqw;
+  left: 2cqw;
   pointer-events: auto;
   padding: 0.6cqw 1cqw;
   font: 600 1.03cqw 'IBM Plex Mono';
@@ -350,20 +350,6 @@ th {
   margin-top: 0.9cqw;
   font: 1.12cqw Silkscreen;
 }
-.tester .demo {width:30cqw}
-.tester h2 {text-align:center}
-.tester #palm {background:#ff7ca3}
-.tester #middle {background:#57f2ca}
-.tester .dot{height:1.22cqw;width:1.22cqw;box-shadow:0 0 0 .08cqw #fff}
-.tester .key {display:flex;gap:1.8cqw;justify-content:center}
-.tester .key span:before {content:'';display:inline-block;background:#ffd24e;width:.8cqw;height:.8cqw;margin-right:.45cqw;border-radius:50%}
-.tester .key span:nth-child(2):before{background:#57f2ca}
-.tester .key span:last-child:before{background:#ff7ca3}
-#signal{display:flex;justify-content:space-between;background:#0f1a2f;padding:.45cqw 1cqw;border-radius:.3cqw}
-#n{color:#fff4d7}
-.tester p,.tester .key,#signal{font-size:clamp(14px,1.27cqw,24px)}
-.tester{width:49cqw;gap:.7cqw}
-@media(max-width:1040px){.tester .demo{width:24cqw}.tester{width:56cqw}}
 #hud.alignHeight::after {
   content: '';
   position: absolute;
@@ -377,3 +363,41 @@ th {
   background: radial-gradient(circle, #ffd24e 12%, #15223b 14%);
   box-shadow: 0 0 0 .14cqw #15223b, 0 0 0 100vmax #0c122966;
 }
+
+.ammo .infinite {font: bold 2.8cqw/1.25cqw sans-serif;color:#ffcd58}
+.settings {gap:.63cqw;width:50cqw;padding:1.6cqw 2cqw}
+.settings select {width:22cqw}
+.sensitivity {display:flex;align-items:center;gap:.75cqw}
+.sensitivity label {flex:1;gap:1cqw}
+.sensitivity output {color:#ffcd58}
+.sensitivity input {accent-color:#ffbe44;width:14cqw}
+.sensitivity button {padding:.35cqw .6cqw;font-size:1.02cqw}
+#hud .drill + .drill {left:auto;right:2cqw}
+#hud .sensitivity {display:flex}
+#hud .sensitivity label {display:flex;align-items:center}
+#hud .sensitivity input {width:10cqw}
+.lesson {width:66cqw;gap:1cqw;padding:1.7cqw 2cqw}
+.lessonTop {display:flex;align-items:center;justify-content:space-between;color:#8ef5d6;font:1.35cqw Silkscreen}
+.lessonTop button {color:#fff4cf}
+.lessonBody {display:grid;grid-template-columns:1fr 32cqw;gap:2cqw;align-items:center}
+.instructions svg {height:12cqw;display:block;margin:0 auto 1cqw}
+.instructions p {font-size:1.36cqw;line-height:1.45}
+#lessonStage {display:grid;place-items:center;aspect-ratio:4/3;position:relative;background:#0e192f;overflow:hidden;border:.2cqw solid #f7dfaa;border-radius:.4cqw}
+#lessonVideo {width:100%;height:100%;position:absolute;transform:scaleX(-1)}
+.bullseye {position:absolute;height:42%;aspect-ratio:1;border:.24cqw solid #081424;border-radius:50%;background:radial-gradient(circle,#f56155 0 20%,#fff4cf 21% 40%,#f56155 41% 61%,#fff4cf 62%);box-shadow:0 .4cqw #0b1929}
+#lessonDot {position:absolute;width:1.55cqw;height:1.55cqw;border-radius:50%;background:#ffd24e;border:.2cqw solid #141d30;transform:translate(-50%,-50%);box-shadow:0 0 0 .12cqw white}
+#lessonStatus {padding:.65cqw 1cqw;background:#0f1a2f;color:#ffcd58;min-height:3.2cqw}
+.lesson.passed #lessonStatus {color:#71f5c0}
+.lesson.passed #lessonStage {border-color:#71f5c0}
+.lesson.passed .bullseye {filter:hue-rotate(125deg)}
+.lesson .row:empty {display:none}
+@media (prefers-reduced-motion:no-preference) {
+ .demoThumb {transform-origin:30px 37px;animation:thumbPress 2s steps(8) infinite}
+ .demoMiddle {transform-origin:52px 42px;animation:curlPress 2s steps(8) infinite}
+ .demoPalm {animation:palmHold 2s steps(6) infinite}
+ .demoCursor,.demoAim {animation:pointAt 2s steps(8) infinite}
+}
+@keyframes thumbPress {0%,25%,90%,100%{transform:rotate(0)}50%,70%{transform:rotate(58deg)}}
+@keyframes curlPress {0%,25%,90%,100%{transform:scaleX(1)}50%,70%{transform:scaleX(.38) rotate(24deg)}}
+@keyframes palmHold {0%,100%{transform:translateY(6px)}30%,80%{transform:translateY(0)}}
+@keyframes pointAt {0%,100%{transform:translate(-6px,5px)}50%{transform:translate(7px,-5px)}}
