@@ -1,6 +1,6 @@
 import type { Calibration } from './gesture'
 import type { Reload } from './game'
-export const key = 'lenslinger.1'
+export const key = 'lenslinger.classic.halfway.1'
 export const defaults = {
   quality: 3,
   level: 1,
@@ -8,7 +8,7 @@ export const defaults = {
   mute: false,
   reduce: false,
   smoothing: 26,
-  sensitivity: 75,
+  lift: 2,
   diag: false,
   mode: 'manual' as Reload,
   cal: null as Calibration | null,
@@ -16,7 +16,7 @@ export const defaults = {
 export function read() {
   try {
     const data = JSON.parse(localStorage.getItem(key) || '{}')
-    if (data.trigger !== 'thumb') data.cal = null
+    if (!(data.cal?.openGap > 0)) data.cal = null
     return { ...defaults, ...data } as typeof defaults
   } catch {
     return { ...defaults }

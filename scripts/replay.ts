@@ -14,14 +14,14 @@ function replay(weight: number, moving: boolean) {
     const target = moving ? 240 + 125 * Math.sin(i / 30 * 4) : 240
     const s: Sample = {
       tip: {x:1 - (standard.left + (standard.right-standard.left)*target/480)+noise(), y:0.5+noise()},
-      wrist: {x:0.5, y:0.65}, height: .8, gap:.8, bend: 6, open:false,
+      wrist: {x:0.5, y:0.65}, height: .8, tipGap:1, bend: 6, open:false,
     }
     const {aim} = g.feed(s, i*1000/30, standard, weight,'manual')
     if(i>=30)error.push(Math.hypot(aim.x-target,aim.y-135))
   }
   const step = new Gesture()
   for(let i=0;i<80;i++){
-    const s={tip:{x:i===0?.7:.3,y:.5},wrist:{x:.4,y:.6},height:.8,gap:.8,bend:0,open:false}
+    const s={tip:{x:i===0?.7:.3,y:.5},wrist:{x:.4,y:.6},height:.8,tipGap:1,bend:0,open:false}
     const p=step.feed(s,i*1000/30,standard,weight,'manual').aim
     if(p.x>=90+300*.9){
       return {weight,moving,p50:quantile(error,.5).toFixed(2),p95:quantile(error,.95).toFixed(2),extraFrames:i-1}

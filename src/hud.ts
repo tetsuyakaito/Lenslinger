@@ -4,7 +4,7 @@ export function stats(r: { score: number; ammo: number; streak: number; accuracy
   const el = (s: string) => document.querySelector<HTMLElement>(s)!
   el('#score').textContent = String(r.score).padStart(6, '0')
   el('#accuracy').textContent = r.accuracy + '%'
-  el('#streak').textContent = document.body.classList.contains('coastal') ? '×'+r.streak : String(r.streak).padStart(2, '0')
+  el('#streak').textContent = String(r.streak).padStart(2, '0')
   el('.ammo').innerHTML = Array.from(
     { length: CAPACITY },
     (_, i) => '<i class="' + (i < r.ammo ? '' : 'off') + '"></i>',

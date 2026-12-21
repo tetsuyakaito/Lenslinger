@@ -246,7 +246,7 @@ select:hover {
   border: 0.2cqw solid #ffe4ae;
   background: #0d1625;
 }
-.demo video {
+.demo canvas {
   width: 100%;
   height: 100%;
   transform: scaleX(-1);
@@ -278,3 +278,17 @@ th {
 .card .chip {
   text-align: center;
 }
+.trackingSource {
+  position: fixed;
+  width: 2px;
+  height: 2px;
+  left: 0;
+  top: 0;
+  opacity: .001;
+  pointer-events: none;
+}
+.cameraSetup {width: 47cqw;gap: .84cqw;padding: 1.55cqw 2cqw}
+.cameraSetup .row {justify-content:center}
+.cameraSetup #progress {color:#ffda79;text-align:center;min-height:1.9cqw}
+.cameraSetup .demo {width: 29cqw}
+.cameraSetup #reach {position:absolute; border: .15cqw dashed #ffdc79; background:#ffe29219;pointer-events:none}

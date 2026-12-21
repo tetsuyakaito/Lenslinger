@@ -13,6 +13,8 @@ export class Camera {
   worker?: Worker
   stream?: MediaStream
   model?: HandLandmarker
+  private lastFrame = 0
+  private watchdog = 0
   private frameId = 0
   private dead = false
   private busy = false
@@ -40,6 +42,11 @@ export class Camera {
       this.stream = stream
       stream.getVideoTracks()[0].onended = () => this.error('Camera disconnected.')
       const v = this.video
+      // Keep the source connected for its entire lifetime. Swapping the
+      // calibration panel must never detach or pause the camera.
+      v.className = 'trackingSource'
+      v.setAttribute('aria-hidden', 'true')
+      document.body.append(v)
       v.srcObject = stream
       v.muted = true
       v.playsInline = true
@@ -49,7 +56,18 @@ export class Camera {
         unpack ??= window.LENS_PACK()
         this.root = await unpack
       }
-      if (!this.dead) this.startWorker()
+      if (this.dead) return
+      this.watchdog = window.setInterval(() => {
+        if (this.dead || document.hidden) return
+        if (v.paused) void v.play().catch(() => this.error('Video paused. Retry camera access.'))
+        if (this.path === 'loading' || !this.lastFrame) return
+        const elapsed = performance.now() - this.lastFrame
+        if (elapsed > 8000) {
+          if (this.worker) void this.fallback()
+          else this.error('No new camera frames. Retry or check your webcam.')
+        } else if (elapsed > 500 && !this.busy) this.capture()
+      }, 350)
+      this.startWorker()
     } catch (e) {
       const code = (e as Error).name
       this.error(
@@ -79,11 +97,14 @@ export class Camera {
           return
         }
         if (data.ready) {
+          clearTimeout(this.timer)
+          this.lastFrame = performance.now()
           this.path = 'worker'
           this.loop()
           return
         }
         this.busy = false
+        this.lastFrame = performance.now()
         this.receive(data)
       }
       w.onerror = (e) => {
@@ -104,6 +125,7 @@ export class Camera {
     this.worker?.terminate()
     this.worker = undefined
     this.path = 'cpu'
+    this.lastFrame = 0
     cancelAnimationFrame(this.raf)
     this.video.cancelVideoFrameCallback?.(this.frameId)
     clearTimeout(this.timer)
@@ -115,6 +137,8 @@ export class Camera {
         return
       }
       this.model = model
+      this.last = -1
+      this.lastFrame = performance.now()
       this.busy = false
       this.loop()
     } catch {
@@ -126,6 +150,9 @@ export class Camera {
     if (typeof this.video.requestVideoFrameCallback === 'function')
       this.frameId = this.video.requestVideoFrameCallback(this.loop)
     else this.raf = requestAnimationFrame(this.loop)
+    this.capture()
+  }
+  private capture() {
     const v = this.video
     if (document.hidden || v.readyState < 2 || this.busy || this.last === v.currentTime) return
     this.last = v.currentTime
@@ -150,6 +177,7 @@ export class Camera {
     } else if (this.model) {
       try {
         const res = this.model.detectForVideo(v, stamp)
+        this.lastFrame = performance.now()
         this.receive({ marks: res.landmarks[0] ?? [], stamp, cost: performance.now() - stamp })
       } catch {
         this.error('Tracking interrupted. Retry or use your mouse.')
@@ -164,12 +192,14 @@ export class Camera {
   }
   stop() {
     this.dead = true
+    clearInterval(this.watchdog)
     cancelAnimationFrame(this.raf)
     this.video.cancelVideoFrameCallback?.(this.frameId)
     clearTimeout(this.timer)
     this.worker?.terminate()
     this.stream?.getTracks().forEach((t) => t.stop())
     this.video.srcObject = null
+    this.video.remove()
     this.model?.close()
   }
 }

@@ -8,7 +8,7 @@ import { themes, themeAt, type Theme } from '../src/themes'
 const pose = (press: number, x = 0.5, open = false, y = 0.4): Sample => ({
   tip: { x, y: 0.5 },
   wrist: { x: 0.4, y },
-  bend: 5, height: .8 - press / 90, gap: .14,
+  bend: 5, height: .8 - press / 90, tipGap: 1 - press/100,
   open,
 })
 test('video mirrors exactly once and clamps reach bounds', () => {
@@ -41,7 +41,7 @@ test('calibration requires range, extension and three complete thumb presses', (
     a.add(pose(8))
   }
   assert.ok(a.ready)
-  assert.ok(a.finish().fire < a.finish().release)
+  assert.ok(Math.abs(a.finish().openGap - .93) < 1e-6)
 })
 test('synthetic joint geometry distinguishes bent and straight fingers', () => {
   const pts = Array.from({ length: 21 }, () => ({ x: 0.3, y: 0.8, z: 0 }))
@@ -60,11 +60,14 @@ test('confirmation frame captures its own coordinates and time', () => {
   const g = new Gesture(),
     feed = (b: number, x: number, t: number) => g.feed(pose(b, x), t, standard, 0, 'manual')
   let before = feed(10, 0.25, 0),
-    fire = feed(53, 0.45, 33),
+    early = feed(53, 0.44, 20),
+    fire = feed(55, 0.45, 33),
     after = feed(90, 0.6, 66)
+  // The opening is .90. A gap of .47 is short of halfway, .45 is the threshold.
+  assert.equal(early.fire, false)
   assert.equal(fire.fire, true)
   assert.equal(fire.stamp, 33)
-  assert.equal(fire.aim.x, mapTip(pose(53, 0.45).tip, standard).x)
+  assert.equal(fire.aim.x, mapTip(pose(55, 0.45).tip, standard).x)
   assert.notEqual(before.aim.x, fire.aim.x)
   assert.notEqual(fire.aim.x, after.aim.x)
   assert.ok(!after.fire)
@@ -72,7 +75,7 @@ test('confirmation frame captures its own coordinates and time', () => {
 test('held, noisy, and initially closed fingers only rearm after extension', () => {
   const g = new Gesture()
   assert.deepEqual(
-    [87, 10, 34, 36, 38, 88, 53, 47, 59, 33, 21, 58].map(
+    [87, 0, 34, 47, 50, 88, 53, 47, 59, 33, 10, 58].map(
       (b, i) => g.feed(pose(b), i * 40, standard, 0.2, 'manual').fire,
     ),
     [false, false, false, false, true, false, false, false, false, false, false, true],
@@ -161,7 +164,7 @@ test('quality responds to sustained load and respects an override', () => {
 test('themes share one typed contract and a fixture can override the palette', () => {
   const fixture: Theme = { ...themeAt('A'), sky: ['#111', '#333'] }
   assert.notEqual(themes[0].sky[0], fixture.sky[0])
-  assert.equal(new Set(themes.map((t) => t.id)).size, 4)
+  assert.equal(new Set(themes.map((t) => t.id)).size, 3)
 })
 
 test('both hands: thumb motion fires once with stationary index, curling alone cannot fire', () => {
@@ -173,6 +176,7 @@ test('both hands: thumb motion fires once with stationary index, curling alone c
     const g=new Gesture()
     const press=(y:number,t:number)=>{
       m[4].y=y
+      m[4].x=.5+sign*(y>.5?.14:.04)
       return g.feed(observe(m,1)!,t,standard,.26,'manual')
     }
     const up=press(.43,0)
@@ -191,11 +195,11 @@ test('both hands: thumb motion fires once with stationary index, curling alone c
 test('thumb falling away from the index or an open palm cannot shoot',()=>{
  const g=new Gesture()
  g.feed(pose(0),0,standard,0,'manual')
- assert.ok(!g.feed({...pose(70),gap:1},33,standard,0,'manual').fire)
+ assert.ok(!g.feed({...pose(70),tipGap:1},33,standard,0,'manual').fire)
  assert.ok(!g.feed(pose(75,.5,true),66,standard,0,'palm').fire)
 })
 
-test('near-tip contact fires early even when the index slopes upwards, once per lift', () => {
+test('near-tip contact fires even when the index slopes upwards, once per lift', () => {
   for(const sign of [-1,1]){
     const m=Array.from({length:21},()=>({x:.5,y:.6,z:0}))
     m[0].y=.8
@@ -216,13 +220,44 @@ test('near-tip contact fires early even when the index slopes upwards, once per 
     assert.ok(sample(true,245).fire)
   }
 })
-test('sensitivity changes the near-touch threshold without firing while already down',()=>{
- const near={...pose(20),tipGap:.35}
- for(const sensitivity of [0,.75]){
-  const g=new Gesture()
-  assert.ok(!g.feed(near,0,standard,0,'manual',sensitivity).fire)
-  g.feed(pose(0),33,standard,0,'manual',sensitivity)
-  assert.equal(g.feed(near,66,standard,0,'manual',sensitivity).fire,sensitivity>.5)
+test('halfway gap only, with hysteresis on release and no shot on acquisition',()=>{
+ for (const gap of [.55, .9, 1.35, 2]) {
+  const g = new Gesture()
+  const press = (closure: number) => g.feed({...pose(0),tipGap:gap*(1-closure)},0,
+    {...standard,openGap:gap},0,'manual').fire
+  assert.deepEqual([.89,0,.25,.49,.499,.50,.80,.49,.50,.20,.55,0,.51].map(press),
+    [false,false,false,false,false,true,false,false,false,false,false,false,true])
+ }
+})
+test('lift is applied equally to the camera reticle and shot and keeps the borders reachable',()=>{
+ const g=new Gesture()
+ const a=g.feed(pose(0),0,standard,.26,'manual',2)
+ const b=g.feed(pose(50),33,standard,.26,'manual',2)
+ assert.ok(b.fire)
+ assert.deepEqual(a.aim,b.aim)
+ assert.ok(Math.abs(b.aim.y-129.6)<1e-6)
+ assert.ok(Math.abs(b.aim.x-240)<1e-8)
+ for (const lift of [-6,0,2,8]){
+   const points=Array.from({length:101},(_,i)=>mapTip({x:.5,y:.18+.64*i/100},standard,lift).y)
+   assert.equal(points[0],0)
+   assert.equal(points[100],270)
+   assert.ok(points.slice(1).every((y,i)=>y>points[i]))
+ }
+})
+test('translating, mirroring and scaling the hand cannot close the gap',()=>{
+ for (const aspect of [4/3,16/9]) for (const dir of [-1,1]){
+  const sample=(k:number,move:number,press:number)=>{
+    const m=Array.from({length:21},()=>({x:.45+move,y:.5,z:0}))
+    m[0].y+=k*aspect
+    for(let i=5;i<=8;i++)m[i].x+=dir*(i-5)*k/3
+    m[4].x+=dir*k*press
+    m[4].y-=.75*aspect*k*(1-press)
+    return observe(m,aspect)!
+  }
+  const g=new Gesture(),c={...standard,openGap:1.25}
+  for(const k of [.13,.10,.08,.17])assert.ok(!g.feed(sample(k,.08,0),0,c,.26,'manual').fire)
+  assert.ok(!g.feed(sample(.09,0,.49),0,c,.26,'manual').fire)
+  assert.ok(g.feed(sample(.09,0,.5),33,c,.26,'manual').fire)
  }
 })
 test('steady aim rejects small noise and large intentional movement crosses immediately',()=>{
@@ -231,4 +266,28 @@ test('steady aim rejects small noise and large intentional movement crosses imme
  aim(.5,0)
  assert.ok(Math.abs(aim(.505,33)-240)<2)
  assert.ok(Math.abs(aim(.7,66)-90)<.1)
+})
+test('horizontal and vertical reach progress independently on a fresh run',()=>{
+  const c = new Calibrator()
+  c.add({...pose(0),tip:{x:.5,y:.45}})
+  assert.deepEqual(c.coverage,{width:0,height:0})
+  c.add({...pose(0),tip:{x:.68,y:.45}})
+  assert.deepEqual(c.coverage,{width:100,height:0})
+  assert.equal(c.ready,false)
+  c.add({...pose(0),tip:{x:.5,y:.62}})
+  assert.equal(c.ready,true)
+  c.stage++
+  for(let i=0;i<8;i++){
+    c.add(pose(0))
+    c.add(pose(0,.5,true))
+  }
+  assert.equal(c.ready,true)
+})
+test('previewing aim during countdown never arms a shot',()=>{
+  const g=new Gesture()
+  const a=g.point(pose(0,.31,true),100,standard,.26,2)
+  const b=g.point(pose(0,.76),133,standard,.26,2)
+  assert.ok(a.x > b.x + 200)
+  assert.equal(g.armed,false)
+  assert.equal(g.feed(pose(70),166,standard,.26,'manual').fire,false)
 })

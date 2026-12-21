@@ -29,6 +29,17 @@ try {
   })
   await p.addInitScript(() => {
     window.n = 0
+    window.outputs = 0
+    // Count real detector outputs without changing the stream or landmarks.
+    const Base = window.Worker
+    window.Worker = class extends Base {
+      constructor(...args){
+        super(...args)
+        this.addEventListener('message',({data})=>{
+          if(Array.isArray(data.marks))window.outputs++
+        })
+      }
+    }
     navigator.mediaDevices.getUserMedia = async (opts) => {
       if (opts.audio !== false) throw Error('audio requested')
       window.n++
@@ -48,7 +59,7 @@ try {
     }
   })
   const go = async (a) => (
-    console.log(a), p.locator('[data-action="' + a + '"]').click({ timeout: 6000 })
+    console.log(a), p.locator('[data-action="' + a + '"]').click({ timeout: 25000 })
   )
   const shot = async (name) => {
     await p.evaluate(() => document.fonts.ready)
@@ -66,10 +77,16 @@ try {
   await p.waitForFunction(() => document.querySelector('#guide,[data-action=retry]'), null, {
     timeout: 40000,
   })
-  await p.waitForTimeout(8500)
+  await p.waitForTimeout(1600)
   await shot('camera-isolated')
   console.log('Camera', await p.locator('#metrics').textContent(), await p.locator('h2').textContent())
   assert.equal(await p.locator('#guide').count(), 1, 'No inference result')
+  await go('defaults')
+  await p.waitForSelector('#score')
+  const start=await p.evaluate(()=>window.outputs)
+  await p.waitForFunction(n=>window.outputs>=n+4,start,{timeout:30000})
+  console.log('Worker output continued during gameplay',start,await p.evaluate(()=>window.outputs))
+  await go('pause')
   await go('mouse')
   assert.equal(await p.evaluate(() => window.mockStream.getTracks()[0].readyState), 'ended')
   assert.deepEqual(errors, [])

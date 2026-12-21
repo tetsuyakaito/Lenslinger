@@ -5,7 +5,7 @@ export type Calibration = {
   right: number
   top: number
   bottom: number
-  fire: number
+  openGap: number
   release: number
 }
 export const standard: Calibration = {
@@ -13,13 +13,17 @@ export const standard: Calibration = {
   right: 0.82,
   top: 0.18,
   bottom: 0.82,
-  fire: 0.28,
+  openGap: 1,
   release: 0.52,
 }
-export function mapTip(p: Point, c: Calibration): Point {
+export function mapTip(p: Point, c: Calibration, lift = 0): Point {
+  const y = clamp((p.y - c.top) / (c.bottom - c.top))
+  // Keep the correction constant across most of the field. Taper it near
+  // the edges so both the top and bottom of the screen remain reachable.
+  const edge = Math.min(1, y / .12, (1 - y) / .12)
   return {
     x: clamp((1 - p.x - c.left) / (c.right - c.left)) * W,
-    y: clamp((p.y - c.top) / (c.bottom - c.top)) * H,
+    y: (y - edge * clamp(lift, -6, 8) / 100) * H,
   }
 }
 // Bend is zero at full extension. Correct y for the camera aspect ratio.
@@ -40,7 +44,7 @@ export function bend(m: Mark[], i: number, aspect = 4 / 3) {
     Math.PI
   )
 }
-export type Sample = { tip: Point; wrist: Point; bend: number; height: number; gap: number; tipGap?: number; open: boolean }
+export type Sample = { tip: Point; wrist: Point; bend: number; height: number; tipGap: number; open: boolean }
 export function observe(m: Mark[], aspect: number): Sample | null {
   if (
     m.length !== 21 ||
@@ -51,18 +55,8 @@ export function observe(m: Mark[], aspect: number): Sample | null {
   // Measure the thumb in palm lengths. Translating the whole hand moves aim only.
   const length = Math.hypot(m[0].x - m[9].x, (m[0].y - m[9].y) / aspect)
   if (length < 0.03) return null
-  // The nearest point can be anywhere along the index, including the fingertip.
-  // Use camera-space distances so either hand works without flipping the gesture.
-  let gap = Infinity
-  for (let i = 5; i < 8; i++) {
-    const dx = m[i+1].x - m[i].x, dy = (m[i+1].y - m[i].y) / aspect
-    const tx = m[4].x - m[i].x, ty = (m[4].y - m[i].y) / aspect
-    const along = clamp((tx * dx + ty * dy) / Math.max(1e-7, dx * dx + dy * dy))
-    gap = Math.min(gap, Math.hypot(tx - along * dx, ty - along * dy) / length)
-  }
   return {
     height: (m[5].y - m[4].y) / (aspect * length),
-    gap,
     tipGap: Math.hypot(m[4].x - m[8].x, (m[4].y - m[8].y) / aspect) / length,
     tip: m[8],
     wrist: m[0],
@@ -70,52 +64,67 @@ export function observe(m: Mark[], aspect: number): Sample | null {
     open: [9, 13, 17].every((i) => bend(m, i, aspect) < 30),
   }
 }
+const median = (values: number[]) =>
+  [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0
+const HALF = .5
+const REARM = .82
+const closedHalfway = (gap: number, start: number) => gap <= HALF * start + 1e-7
 export class Calibrator {
   stage = 0
   count = 0
-  raised: number[] = []
-  pressed: number[] = []
-  low = Infinity
-  get up() {
-    const sorted = [...this.raised].sort((a,b) => a-b)
-    return sorted[Math.floor(sorted.length/2)] ?? 0
-  }
+  private heights: number[] = []
+  private gaps: number[] = []
+  private pressed = false
+  private start = 0
   box = { left: 1, right: 0, top: 1, bottom: 0 }
+  progress = 0
   add(s: Sample) {
-    if (!this.stage) {
-      const p = s.tip,
-        b = this.box
+    if (this.stage === 0) {
+      const p = s.tip, b = this.box
       b.left = Math.min(b.left, 1 - p.x)
       b.right = Math.max(b.right, 1 - p.x)
       b.top = Math.min(b.top, p.y)
       b.bottom = Math.max(b.bottom, p.y)
     } else if (this.stage === 1) {
-      if (s.bend < 42 && s.height > .28 && (s.tipGap ?? 1) > .55 && !s.open) {
-        if (this.raised.length < 30) this.raised.push(s.height)
-      } else if (!this.ready) this.raised = []
-    } else if (s.bend < 58 && !s.open) {
-      if (s.gap < .66 && (s.height < this.up - .15 || (s.tipGap ?? 1) < .43)) this.low = Math.min(this.low,s.height,this.up-.15)
-      if (s.height >= this.up - .08 && (s.tipGap ?? 1) > .55 && Number.isFinite(this.low)) {
-        this.pressed.push(this.low)
-        this.count++
-        this.low = Infinity
+      if (s.bend < 42 && !s.open && s.height > .28 && s.tipGap > .45) {
+        this.heights.push(s.height)
+        this.gaps.push(s.tipGap)
+        if (this.gaps.length > 30) {
+          this.gaps.shift()
+          this.heights.shift()
+        }
+        this.start = median(this.gaps)
+      }
+    } else if (s.bend < 45 && !s.open) {
+      const c = this.finish()
+      this.progress = Math.floor(100 * clamp(1 - s.tipGap / this.start) + 1e-6)
+      if (closedHalfway(s.tipGap, this.start)) this.pressed = true
+      if (thumbUp(s, c)) {
+        if (this.pressed) this.count++
+        this.pressed = false
+        this.start = Math.min(c.openGap,s.tipGap)
       }
     }
   }
-  get ready() {
+  get coverage() {
     const b = this.box
+    return {
+      width: Math.floor(100 * clamp((b.right - b.left) / .16)),
+      height: Math.floor(100 * clamp((b.bottom - b.top) / .14)),
+    }
+  }
+  get raisedSamples() { return this.gaps.length }
+  get ready() {
     return this.stage === 0
-      ? b.right - b.left > 0.23 && b.bottom - b.top > 0.2
-      : this.stage === 1 ? this.raised.length >= 8 : this.count >= 3
+      ? this.coverage.width === 100 && this.coverage.height === 100
+      : this.stage === 1 ? this.gaps.length >= 8 : this.count >= 3
   }
   finish(): Calibration {
-    const down = [...this.pressed].sort((a,b) => a-b)[Math.floor(this.count/2)]
-    const travel = Math.min(this.up - down, this.up)
-    return { ...this.box, release: this.up - travel * .28, fire: this.up - travel * .72 }
+    return { ...this.box, openGap: median(this.gaps), release: median(this.heights) * .68 }
   }
 }
 export function thumbUp(s: Sample, c: Calibration) {
-  return s.bend < 45 && !s.open && s.height >= c.release && (s.tipGap ?? 1) > .55
+  return s.bend < 45 && !s.open && s.height >= c.release && s.tipGap >= REARM * c.openGap
 }
 // Strong filtering near rest. Ease off quickly when actually moving, including
 // when the camera skips a frame. The cursor and the shot use the same sample.
@@ -129,6 +138,7 @@ export function stabilize(p: Point, prev: Point | null, amount: number, elapsed:
 
 export class Gesture {
   previousTime = -Infinity
+  private startGap = 0
   armed = false
   last: Point | null = null
   closed = false
@@ -137,6 +147,7 @@ export class Gesture {
   origin: Point | null = null
   since = 0
   reset() {
+    this.startGap = 0
     this.armed = false
     this.last = null
     this.origin = null
@@ -144,18 +155,23 @@ export class Gesture {
     this.closed = false
     this.lastFire = -Infinity
   }
-  feed(s: Sample, stamp: number, c: Calibration, smoothing: number, mode: Reload, sensitivity = .75) {
-    this.last = stabilize(mapTip(s.tip,c),this.last,smoothing,stamp-this.previousTime)
+  point(s: Sample, stamp: number, c: Calibration, smoothing: number, lift: number) {
+    this.last = stabilize(mapTip(s.tip, c, lift), this.last, smoothing, stamp - this.previousTime)
     this.previousTime = stamp
+    return this.last
+  }
+  feed(s: Sample, stamp: number, c: Calibration, smoothing: number, mode: Reload, lift = 0) {
+    const aim = this.point(s, stamp, c, smoothing, lift)
     const extended = s.bend < 45
     let fire = false, reload = false
-    const nearTip = (s.tipGap ?? Infinity) <= .20 + .26 * sensitivity
-    if ((!extended && !(nearTip && s.bend < 70)) || s.open) this.armed = false
-    if (thumbUp(s, c)) this.armed = true
-    // Fire earlier during a short downward press. A near pinch at the tip is
-    // also valid even if the index points diagonally upwards.
-    const press = c.fire + (c.release-c.fire) * sensitivity * .60
-    if (this.armed && (nearTip || (s.height <= press && s.gap <= .54+.18*sensitivity))) {
+    if (!extended || s.open) this.armed = false
+    if (thumbUp(s, c)) {
+      // Keep the starting gap fixed during the squeeze. Cap it at the median
+      // raised gap so one unusually wide reading cannot cause an early shot.
+      this.startGap = Math.min(c.openGap, Math.max(this.armed ? this.startGap : 0, s.tipGap))
+      this.armed = true
+    }
+    if (this.armed && closedHalfway(s.tipGap, this.startGap)) {
       this.armed = false
       fire = true
       this.lastFire = stamp
@@ -191,7 +207,7 @@ export class Gesture {
       this.origin = null
       this.start = -1
     }
-    return { aim: this.last, stamp, fire, reload }
+    return { aim, stamp, fire, reload }
   }
 }
 export class Tracking {
@@ -199,7 +215,7 @@ export class Tracking {
   stable = -1
   paused = true
   constructor(
-    public grace = 420,
+    public grace = 850,
     public countdown = 2000,
   ) {}
   update(now: number, valid: boolean, extended: boolean) {

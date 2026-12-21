@@ -1,5 +1,5 @@
 export type Theme = {
-  id: 'A' | 'B' | 'C' | 'E'
+  id: 'A' | 'B' | 'C'
   name: string
   sky: [string, string]
   hills: string[]
@@ -8,15 +8,6 @@ export type Theme = {
   flap: number
 }
 export const themes: Theme[] = [
-  {
-    id: 'E',
-    name: 'Windward coast',
-    sky: ['#7e97aa', '#d1cfbf'],
-    hills: ['#a4acaf','#608399','#344c5c'],
-    grass: ['#413a2b','#854f35','#a97448','#d99151','#fae0a6'],
-    weather:'cedar',
-    flap:1,
-  },
   {
     id: 'A',
     name: 'Golden terraces',

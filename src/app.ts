@@ -13,13 +13,10 @@ import {
   type Reload,
 } from './game'
 import { themes, themeAt } from './themes'
-import './coastal.css'
-import { Coast } from './coast'
-import { surface } from './landscape'
 import { Painter } from './art'
 import { bar, stats } from './hud'
 import { Camera } from './camera'
-import { Calibrator, Gesture, Tracking, thumbUp, observe, type Sample } from './gesture'
+import { Calibrator, Gesture, Tracking, standard, observe, type Sample } from './gesture'
 import { prefs, store } from './settings'
 import { Metrics, qualities } from './metrics'
 import { Sound } from './audio'
@@ -32,7 +29,7 @@ const world = el('world'),
   diag = el('metrics')
 const params = new URLSearchParams(location.search)
 let theme = themeAt(params.get('art')),
-  art = theme.id === "E" ? new Coast() : new Painter(theme)
+  art = new Painter(theme)
 const audio = new Sound(),
   gesture = new Gesture()
 let camera: Camera | undefined,
@@ -56,6 +53,9 @@ type Screen =
   | 'pause'
   | 'settings'
   | 'results'
+let sessionDefaults = false
+let forceCalibration = false
+let videoDelayed = false
 let screen: Screen = 'menu',
   inSession = false,
   ready = false,
@@ -105,12 +105,12 @@ function menu() {
   input = 'mouse'
   inSession = false
   round = new Round()
-  art = theme.id === "E" ? new Coast() : new Painter(theme)
+  forceCalibration = false
+  art = new Painter(theme)
   perf = new Metrics()
-  document.body.classList.toggle('coastal', theme.id === 'E')
   show(
     'menu',
-    '<section><div class="eyebrow">'+(theme.id==='E'?'Windward coast':'Hand-tracked arcade')+'</div><h1 class="title">' +
+    '<section><div class="eyebrow">Hand-tracked arcade</div><h1 class="title">' +
       TITLE.slice(0, 4) +
       '<span>' +
       TITLE.slice(4) +
@@ -119,7 +119,7 @@ function menu() {
       btn('practice', 'Practice') +
       btn('settings', 'Settings') +
       '</div></section><div class="menuFooter">' +
-      chip('scene', theme.id === 'E' ? 'Change scene ›' : 'Scene ' + theme.id + ' · ' + theme.name + ' ›') +
+      chip('scene', 'Scene ' + theme.id + ' · ' + theme.name + ' ›') +
       chip('mute', prefs.mute ? 'Sound off' : 'Sound on') +
       '</div>',
   )
@@ -138,7 +138,7 @@ function choose(practice: boolean) {
       '</h2><p>' +
       (practice
         ? 'Try a stationary target first. Switch to moving targets and compare all three reloads.'
-        : 'Aim with a straight index finger. Bring your thumb close to the index finger or its tip to shoot. Lift to rearm. Or use the mouse to point and click.') +
+        : 'Aim with a straight index finger. Close half the gap between your thumb and index fingertip to shoot. Lift to rearm. Or use the mouse to point and click.') +
       '</p><p>Hand mode uses video only. Frames stay on this device. Mouse mode needs no camera.</p><div class="row">' +
       btn('hands', 'Use camera', true) +
       btn('mouse', 'Use mouse') +
@@ -162,12 +162,20 @@ function mouse() {
   run()
 }
 function hand(recalibrate = false) {
+  sessionDefaults = false
+  forceCalibration = recalibrate
+  if (recalibrate && camera?.stream?.active && input === 'hand') {
+    cal = new Calibrator()
+    calibrate()
+    return
+  }
   stopCamera()
+  videoDelayed = false
   input = 'hand'
   show(
     'loading',
     '<h2>Connecting camera</h2><p>Allow camera access and hold one hand in view. Loading the hand model locally…</p>' +
-      btn('mouse', 'Use mouse instead') +
+      (inSession ? btn('mouse', 'Use mouse instead') : '') +
       chip('menu', 'Back to title'),
   )
   const cam = (camera = new Camera(
@@ -176,8 +184,10 @@ function hand(recalibrate = false) {
       const now = performance.now()
       perf.result(now, cost, stamp)
       lastResult = now
-      const sample =
-        now - stamp > 350 ? null : observe(marks, cam.video.videoWidth / cam.video.videoHeight)
+      // Slow model startup should not discard all landmarks on modest PCs.
+      videoDelayed = now - stamp > 1200
+      const aspect = cam.video.videoWidth / cam.video.videoHeight
+      const sample = videoDelayed ? null : observe(marks, Number.isFinite(aspect) && aspect > 0 ? aspect : 4/3)
       if (screen === 'loading') {
         if (!prefs.cal || recalibrate) {
           cal = new Calibrator()
@@ -203,7 +213,7 @@ function hand(recalibrate = false) {
           reason +
           '</p><div class="row">' +
           btn('retry', 'Retry') +
-          btn('mouse', 'Use mouse', true) +
+          (inSession ? btn('mouse', 'Use mouse', true) : '') +
           '</div>' +
           chip('menu', 'Back to title'),
       )
@@ -218,17 +228,19 @@ function calibrate() {
       (1 + cal.stage) +
       '/3</h2><p>' +
       [
-        'Trace the edges of a comfortable rectangle with your fingertip. Use either hand.',
+        'Move the yellow index dot left and right, then up and down. Fill both meters.',
         'Point sideways with your index straight, thumb UP and other fingers tucked. Hold steady.',
-        'Keep aiming. Bring your thumb close to your index finger, then lift it. Repeat three times.',
+        'Keep your index straight. Move your thumb halfway toward its tip, then lift it. Repeat three times.',
       ][cal.stage] +
-      '</p><div class="demo" id="guide"><i class="dot" id="tip"></i><i class="dot" id="thumb" style="background:#57f2ca"></i></div><p id="progress">Looking for a hand…</p><div class="row">' +
-      btn('mouse', 'Use mouse') +
-      btn('next', cal.stage === 2 ? 'Finish' : 'Next', true) +
-      '</div>' +
-      chip('menu', 'Back to title'),
+      '</p><div class="demo" id="guide"><canvas id="preview" width="400" height="300"></canvas><div id="reach" hidden></div><i class="dot" id="tip" hidden></i><i class="dot" id="thumb" hidden style="background:#57f2ca"></i></div><p id="progress">Looking for a hand…</p><div class="row">' +
+      (inSession ? btn('mouse', 'Use mouse') : '') +
+      btn('next', cal.stage === 2 ? (inSession ? 'Finish' : 'Save') : 'Next', true) +
+      '</div><div class="row">' +
+      (inSession ? chip('defaults', 'Use default range') : '') +
+      chip('restartCal', 'Start over') +
+      chip('menu', 'Back to title') + '</div>',
+    'cameraSetup',
   )
-  el('guide').prepend(camera!.video)
   ;(panel.querySelector('[data-action=next]') as HTMLButtonElement).disabled = true
 }
 function feedCalibration(s: Sample | null) {
@@ -236,28 +248,43 @@ function feedCalibration(s: Sample | null) {
   tip.hidden = !s
   if (s) {
     cal.add(s)
+    if (cal.stage === 0) {
+      const rect = el('reach'), b = cal.box
+      rect.hidden = false
+      Object.assign(rect.style, {left: b.left*100+'%', top: b.top*100+'%',
+        width: (b.right-b.left)*100+'%', height: (b.bottom-b.top)*100+'%'})
+    }
     tip.style.left = (1 - s.tip.x) * 100 + '%'
     tip.style.top = s.tip.y * 100 + '%'
     el('progress').textContent = cal.ready
       ? 'Ready. Continue when comfortable.'
       : [
-          'Reach a little farther in both directions.',
-          'Raise thumb, tuck three fingers, keep index straight…',
-          cal.count + ' / 3 thumb presses',
+          'Horizontal ' + cal.coverage.width + '% · Vertical ' + cal.coverage.height + '%',
+          cal.raisedSamples + '/8 · ' + (s.open ? 'Tuck the other three fingers' :
+            s.bend >= 42 ? 'Straighten your index finger' : 'Raise thumb and hold steady'),
+          cal.count + ' / 3 presses · ' + cal.progress + '% closed · Aim for 50%',
         ][cal.stage]
-  } else el('progress').textContent = 'Move your hand into view.'
+  } else el('progress').textContent = videoDelayed
+    ? 'Camera is slow. Close other video apps and retry.'
+    : 'No hand detected. Show your wrist and fingers.'
   ;(panel.querySelector('[data-action=next]') as HTMLButtonElement).disabled = !cal.ready
 }
 function track(s: Sample | null, stamp: number, now: number) {
-  const c = prefs.cal!
-  const ok = tracking.update(now, !!s, !!s && thumbUp(s, c))
+  const c = sessionDefaults ? standard : prefs.cal!
+  // Hand presence alone drives the countdown. The thumb only controls firing.
+  const ok = tracking.update(now, !!s, !!s)
   ready = !!s && ok
-  if (!ok || !s) {
+  if (!s) {
     gesture.reset()
     aim = null
     return
   }
-  const event = gesture.feed(s, stamp, c, prefs.smoothing / 100, mode(), prefs.sensitivity/100)
+  if (!ok) {
+    aim = gesture.point(s, stamp, c, prefs.smoothing / 100, prefs.lift)
+    aimAt = now
+    return
+  }
+  const event = gesture.feed(s, stamp, c, prefs.smoothing / 100, mode(), prefs.lift)
   aim = event.aim
   aimAt = now
   if (event.fire) shoot(event.aim, event.stamp)
@@ -268,8 +295,7 @@ function paused() {
 }
 function shoot(p: Point, stamp: number) {
   if (paused() || !ready) return
-  const coast = art instanceof Coast ? art : null
-  const result = round.fire(p, coast ? b => coast.hits(b,p) : undefined)
+  const result = round.fire(p)
   if (!result) return
   if (input === 'hand') perf.sample(perf.latency, performance.now() - stamp)
   audio.shot(result.points > 0)
@@ -391,7 +417,7 @@ function settings() {
     '" type="checkbox" ' +
     (prefs[name] ? 'checked' : '') +
     '></label>'
-  const range = (name: 'volume' | 'smoothing' | 'sensitivity', label: string, max: number) =>
+  const range = (name: 'volume' | 'smoothing', label: string, max: number) =>
     '<label>' +
     label +
     '<input id="' +
@@ -407,13 +433,15 @@ function settings() {
       select('level', 'Difficulty', levels, prefs.level) +
       select('quality', 'Graphics', qualities, prefs.quality) +
       range('smoothing', 'Aim smoothing', 80) +
-      range('sensitivity', 'Trigger sensitivity', 100) +
+      '<label><span>Aim lift <output id="liftValue" for="lift">' + prefs.lift +
+        '%</output></span><input id="lift" type="range" min="-6" max="8" step="0.5" value="' +
+        prefs.lift + '"></label>' +
       range('volume', 'Volume', 100) +
       toggle('mute', 'Mute all sound') +
       toggle('reduce', 'Reduced effects') +
       toggle('diag', 'Diagnostics') +
       '<div class="row">' +
-      chip('reset', 'Reset calibration') +
+      chip('reset', 'Recalibrate camera') +
       chip('manual', 'Reload · ' + methods[prefs.mode] + ' ↺') +
       '</div>' +
       btn('back', 'Done', true),
@@ -449,8 +477,9 @@ document.addEventListener('input', (e) => {
       case 'volume':
         prefs.volume = +node.value
         break
-      case 'sensitivity':
-        prefs.sensitivity = +node.value
+      case 'lift':
+        prefs.lift = +node.value
+        el('liftValue').textContent = node.value + '%'
         break
       case 'smoothing':
         prefs.smoothing = +node.value
@@ -494,7 +523,14 @@ document.addEventListener('click', (event) => {
         if (cal.stage === 2) {
           prefs.cal = cal.finish()
           store()
-          run()
+          forceCalibration = false
+          if (inSession) run()
+          else {
+            stopCamera()
+            input = 'mouse'
+            settings()
+            panel.querySelector('[data-action=reset]')!.textContent = 'Saved · Recalibrate'
+          }
         } else {
           cal.stage++
           calibrate()
@@ -502,6 +538,8 @@ document.addEventListener('click', (event) => {
       }
       break
     case 'retry':
+      hand(forceCalibration)
+      break
     case 'hands':
       hand()
       break
@@ -521,10 +559,16 @@ document.addEventListener('click', (event) => {
       settings()
       break
     case 'reset':
-      prefs.cal = null
-      store()
-      if (input === 'hand' && inSession) hand(true)
-      else node.textContent = 'Calibration cleared'
+      hand(true)
+      break
+    case 'restartCal':
+      cal = new Calibrator()
+      calibrate()
+      break
+    case 'defaults':
+      // Use a temporary mapping. Preserve any previous saved calibration.
+      sessionDefaults = true
+      run()
       break
     case 'manual':
       prefs.mode = 'manual'
@@ -583,10 +627,9 @@ world.addEventListener('pointerdown', (e) => {
   }
 })
 class Meadow extends Phaser.Scene {
-  retro = surface()
   layer!: Phaser.Textures.CanvasTexture
   create() {
-    this.layer = this.textures.createCanvas('meadow', W*3, H*3)!
+    this.layer = this.textures.createCanvas('meadow', W, H)!
     this.add.image(0, 0, 'meadow').setOrigin(0)
     this.events.once('shutdown', () => {
       stopCamera()
@@ -595,6 +638,10 @@ class Meadow extends Phaser.Scene {
     menu()
   }
   update(_time: number, ms: number) {
+    if (screen === 'calibrate' && camera && camera.video.readyState >= 2) {
+      const preview = el('preview') as HTMLCanvasElement
+      preview.getContext('2d')?.drawImage(camera.video, 0, 0, preview.width, preview.height)
+    }
     const now = performance.now()
     perf.frame(now, prefs.quality)
     const dt = Math.min(0.1, ms / 1000),
@@ -616,11 +663,11 @@ class Meadow extends Phaser.Scene {
       if (input === 'hand' && tracking.paused)
         message(
           tracking.stable < 0
-            ? 'Index straight · Thumb up · Other fingers tucked'
-            : 'Hold steady · ' +
+            ? (videoDelayed ? 'Slow camera · Close other video apps' : 'Show your hand to aim')
+            : 'Aim now · Starting in ' +
                 Math.max(1, Math.ceil((tracking.countdown - now + tracking.stable) / 1000)),
         )
-      else if (input === 'hand' && (!ready || now - aimAt > 300)) message('Hand out of view')
+      else if (input === 'hand' && (!ready || now - aimAt > tracking.grace)) message('Hand out of view')
       else if (round.practice && input === 'mouse' && (trial === 'palm' || trial === 'flick'))
         message('Pause → Switch to camera to try this gesture')
       else if (!round.ammo)
@@ -668,26 +715,20 @@ class Meadow extends Phaser.Scene {
       }
     }
     const q = prefs.reduce ? 0 : perf.quality
-    const ctx = this.layer.context
-    if(art instanceof Coast) art.paint(ctx, round, clock, tick, q, game ? aim : null, !inSession)
-    else {
-      art.paint(this.retro, round, clock, tick, q, game ? aim : null, !inSession)
-      ctx.imageSmoothingEnabled=false
-      ctx.drawImage(this.retro.canvas,0,0,W*3,H*3)
-    }
+    art.paint(this.layer.context, round, clock, tick, q, game ? aim : null, !inSession)
     this.layer.refresh()
     if (!document.body.dataset.ready) document.body.dataset.ready = 'yes'
   }
 }
 new Phaser.Game({
   type: Phaser.CANVAS,
-  width: W*3,
-  height: H*3,
+  width: W,
+  height: H,
   parent: world,
   pixelArt: true,
   backgroundColor: '#66b1c8',
   scene: Meadow,
-  transparent: true,
+  transparent: false,
   audio: { noAudio: true },
   banner: false,
   input: { keyboard: false, mouse: false, touch: false },

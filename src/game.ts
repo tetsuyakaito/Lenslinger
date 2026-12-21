@@ -102,13 +102,13 @@ export class Round {
     }
     return launch
   }
-  fire(aim: Point, hitTest?: (bird: Bird) => boolean) {
+  fire(aim: Point) {
     if (!this.ammo) return null
     this.ammo--
     this.shots++
     if (!this.ammo) this.emptyAt = this.time
     const idx = this.birds.findIndex(
-      (b) => (this.practice || b.age > 0.22) && (hitTest ? hitTest(b) : Math.hypot(aim.x - b.x, aim.y - b.y) <= types[b.kind].r),
+      (b) => (this.practice || b.age > 0.22) && Math.hypot(aim.x - b.x, aim.y - b.y) <= types[b.kind].r,
     )
     if (idx < 0) {
       this.streak = 0
