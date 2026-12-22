@@ -28,14 +28,28 @@ function gain(value: number, sensitivity: number) {
     : sensitivity / 50
   return clamp(.5 + offset * factor)
 }
+// A single landmark outside the camera can stretch an old calibration to
+// the full image. Keep its centre and lift, but reach the edges before the
+// hand leaves the frame. Comfortable, narrower ranges pass through unchanged.
+function cameraAxis(value: number, low: number, high: number, pivot: number, min: number, max: number) {
+  const span = high - low
+  if (!(span > 0)) return .5
+  const centre = low + pivot * span
+  const left = Math.max(low, min), right = Math.min(high, max)
+  if ((low >= .1 && high <= .9) || centre - left < .07 || right - centre < .07)
+    return clamp((value - low) / span)
+  return clamp(value < centre
+    ? pivot * (value - left) / (centre - left)
+    : pivot + (1 - pivot) * (value - centre) / (right - centre))
+}
 export function mapTip(p: Point, c: Calibration, lift = 0, sensitivity = 50): Point {
-  const y = clamp((p.y - c.top) / (c.bottom - c.top))
-  // Keep the correction constant across most of the field. Taper it near
-  // the edges so both the top and bottom of the screen remain reachable.
-  const edge = Math.min(1, y / 0.25, (1 - y) / 0.25)
+  const bias = clamp(lift, -MAX_LIFT, MAX_LIFT) / 100
+  // Leave room below the fingertip for the wrist when aiming low.
+  const y = cameraAxis(p.y, c.top, c.bottom, .5 + bias, .18, .78)
+  const edge = Math.min(1, y / .25, (1 - y) / .25)
   return {
-    x: gain(clamp((1 - p.x - c.left) / (c.right - c.left)), sensitivity) * W,
-    y: gain(y - (edge * clamp(lift, -MAX_LIFT, MAX_LIFT)) / 100, sensitivity) * H,
+    x: gain(cameraAxis(1 - p.x, c.left, c.right, .5, .18, .82), sensitivity) * W,
+    y: gain(y - edge * bias, sensitivity) * H,
   }
 }
 // Compare directions in camera space, correcting the video aspect ratio.
@@ -390,26 +404,39 @@ export const AIM_HOLD_MS = 220
 export class TipGuard {
   private accepted?: Sample
   private stamp = -Infinity
-  private pendingY?: number
+  private pending?: Point
 
   filter(s: Sample, stamp: number): Sample {
     const last = this.accepted
+    let result = s
     if (last && stamp - this.stamp <= AIM_HOLD_MS && last.indexJoint && s.indexJoint) {
-      // A sudden vertical flip of the tip without matching motion in the
-      // finger or wrist needs a second sample. Coherent sweeps pass immediately.
-      const dy = s.tip.y - last.tip.y
-      const jump = Math.abs(dy)
-      if (jump > .055 && Math.abs(s.wrist.y - last.wrist.y) < jump * .5 &&
-          Math.abs(s.indexJoint.y - last.indexJoint.y) < jump * .6 &&
-          (this.pendingY === undefined || (this.pendingY - last.tip.y) * dy <= 0)) {
-        this.pendingY = s.tip.y
-        return { ...s, tip: last.tip }
-      }
-    }
-    this.pendingY = undefined
-    this.accepted = s
+      // A stationary wrist and knuckle cannot explain a large fingertip
+      // jump. Check the whole vector, including horizontal and diagonal flips.
+      const dx = s.tip.x - last.tip.x, dy = s.tip.y - last.tip.y
+      const travel = Math.hypot(dx, dy)
+      const support = (a: Point, b: Point) =>
+        ((b.x - a.x) * dx + (b.y - a.y) * dy) / (travel * travel)
+      // At the bottom edge the tracker can swap between a foreshortened
+      // finger and an extended one while the wrist stays put.
+      const low = s.wrist.y > .75 && last.wrist.y > .75 && s.tip.y > .68 && last.tip.y > .68
+      if (travel > (low ? .012 : .03) && (this.pending || support(last.wrist, s.wrist) < .55)) {
+        const confirmed = this.pending && support(last.tip, this.pending) > .4
+        this.pending = s.tip
+        if (!confirmed && travel > .05 && support(last.indexJoint, s.indexJoint) < .65) {
+          this.stamp = stamp
+          return { ...s, tip: last.tip }
+        }
+        // A second frame confirms direction, not the size of the jump.
+        // Let real wrist movement increase the distance covered per frame.
+        const wristTravel = Math.max(0, support(last.wrist, s.wrist)) * travel
+        const limit = low ? .012 + wristTravel * .35 : .026 + wristTravel * .65
+        const fraction = Math.min(1, Math.min(.038, limit) / travel)
+        result = { ...s, tip: { x: last.tip.x + dx * fraction, y: last.tip.y + dy * fraction } }
+      } else this.pending = undefined
+    } else this.pending = undefined
+    this.accepted = result
     this.stamp = stamp
-    return s
+    return result
   }
 }
 

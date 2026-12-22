@@ -72,8 +72,8 @@ try {
   await go('settings')
   await p.check('#diag')
   await go('back')
-  await go('play')
-  await go('hands')
+  await go('settings')
+  await go('reset')
   await p.waitForFunction(() => document.querySelector('#guide,[data-action=retry]'), null, {
     timeout: 40000,
   })
@@ -81,13 +81,11 @@ try {
   await shot('camera-isolated')
   console.log('Camera', await p.locator('#metrics').textContent(), await p.locator('h2').textContent())
   assert.equal(await p.locator('#guide').count(), 1, 'No inference result')
-  await go('defaults')
-  await p.waitForSelector('#score')
+
   const start=await p.evaluate(()=>window.outputs)
   await p.waitForFunction(n=>window.outputs>=n+4,start,{timeout:30000})
-  console.log('Worker output continued during gameplay',start,await p.evaluate(()=>window.outputs))
-  await go('pause')
-  await go('mouse')
+  console.log('Worker output continued during calibration',start,await p.evaluate(()=>window.outputs))
+  await go('menu')
   assert.equal(await p.evaluate(() => window.mockStream.getTracks()[0].readyState), 'ended')
   assert.deepEqual(errors, [])
   assert.deepEqual(

@@ -74,9 +74,9 @@ export class Camera {
         (
           {
             NotAllowedError:
-              'Camera permission blocked. Allow video in site settings or use the mouse.',
+              'Camera permission blocked. Allow video in site settings and retry.',
             NotReadableError: 'Camera busy. Close other camera apps and retry.',
-            NotFoundError: 'No webcam found. Connect a camera or use your mouse.',
+            NotFoundError: 'No webcam found. Connect a camera and retry.',
           } as Record<string, string>
         )[code] ?? 'Camera unavailable. Check HTTPS or localhost and camera access.',
       )
@@ -142,7 +142,7 @@ export class Camera {
       this.busy = false
       this.loop()
     } catch {
-      this.error('Hand model could not start. Check the vision files or use the mouse.')
+      this.error('Hand model could not start. Check the vision files and retry.')
     }
   }
   private loop = () => {
@@ -180,7 +180,7 @@ export class Camera {
         this.lastFrame = performance.now()
         this.receive({ marks: res.landmarks[0] ?? [], stamp, cost: performance.now() - stamp })
       } catch {
-        this.error('Tracking interrupted. Retry or use your mouse.')
+        this.error('Tracking interrupted. Check your camera and retry.')
       }
     }
   }

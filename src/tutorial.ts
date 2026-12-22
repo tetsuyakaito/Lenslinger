@@ -2,18 +2,14 @@ import type { Trigger } from './gesture'
 import { H, W, type Point } from './game'
 
 // The yellow fingertip matches the aiming dot on the camera preview.
-function diagram(step: number, mouse: boolean, trigger: Trigger) {
-  const cursor = '<path d="M41 18v42l11-10 8 16 9-5-9-15h16Z" fill="#fff4cf"/>'
+function diagram(step: number, trigger: Trigger) {
   const palm = '<path fill="#ffc78d" d="M42 72V61L21 40Q18 32 27 33L38 42L34 18Q38 10 44 16L49 34L48 10Q53 3 58 10L60 34L64 14Q70 8 74 16L71 36L79 24Q85 20 88 28L80 51L71 63V72Z"/>'
   const hand = '<path fill="#ffc78d" d="M14 64V34L32 24H96Q105 29 96 35H69V54L55 65Z"/>' +
     '<path fill="#ed9d67" d="M43 36H68V45H43V54H64L58 62H39L33 55V42Z"/>' +
     '<circle cx="96" cy="29" r="5" fill="#ffd24e"/>'
   const thumb = '<path fill="#57f2ca" d="M22 40L25 10Q31 3 37 10L40 37Z"/>'
   const middle = '<path fill="#57f2ca" d="M52 37H94Q100 42 94 47H52Z"/>'
-  const picture = mouse ? step === 3
-    ? '<rect x="35" y="16" width="45" height="45" rx="6" fill="#ffcd58"/><text x="46" y="50" stroke="none" font-size="30" fill="#142137">R</text>'
-    : '<g class="demoCursor">' + cursor + '</g>'
-    : step === 3 ? '<g class="demoPalm">' + palm + '</g>' :
+  const picture = step === 3 ? '<g class="demoPalm">' + palm + '</g>' :
       '<g class="' + (step === 1 ? 'demoAim' : '') + '">' + hand +
       (trigger === 'thumb' ? '<g class="' + (step === 2 ? 'demoThumb' : '') + '">' + thumb + '</g>'
         : '<g class="' + (step === 2 ? 'demoMiddle' : '') + '">' + middle + '</g>') + '</g>'
@@ -22,44 +18,51 @@ function diagram(step: number, mouse: boolean, trigger: Trigger) {
 
 export class Tutorial {
   step = 1
-  mouse = false
   passed = false
   tracked = false
   private heldSince = -1
+  private remaining = 3000
+  private since = -1
+  get seconds() {
+    return Math.ceil(this.remaining / 1000)
+  }
+  pause() {
+    this.since = -1
+    this.heldSince = -1
+  }
+  advanceDue(now: number) {
+    if (!this.passed || !this.tracked) return false
+    if (this.since >= 0) this.remaining -= Math.max(0, now - this.since)
+    this.since = now
+    return this.remaining <= 0
+  }
   constructor(readonly destination: 'play' | 'practice' | 'menu') {}
 
   render(trigger: Trigger, connected: boolean) {
     this.passed = false
-    this.tracked = this.mouse
-    this.heldSince = -1
+    this.tracked = false
+    this.pause()
+    this.remaining = 3000
     const thumb = trigger === 'thumb'
     const titles = ['Aim at the target', 'Take one shot', 'Reload']
     const instructions = [
-      this.mouse ? 'Move the pointer into the ring and hold it there briefly.'
-        : !connected ? 'Point at the ring with your index fingertip or mouse and hold steady for a moment.'
-        : 'Move the yellow dot with your index fingertip. Hold it inside the ring for a moment.',
-      this.mouse ? 'Click the target once to shoot.'
-        : thumb ? 'Keep pointing. Raise your thumb, then lower it toward your index. No contact needed. Lift it to rearm.'
-          : 'Keep pointing. Curl your middle finger toward your palm. Return to your relaxed pose to rearm.',
-      this.mouse ? 'Press R or click Reload. Play has 10 rounds. Practice has unlimited ammo.'
-        : 'Spread your fingers and show your palm briefly. Play has 10 rounds. Practice has unlimited ammo.',
+      connected ? 'Move the yellow dot with your index fingertip. Hold it inside the ring for a moment.'
+        : 'Allow camera access. Point at the ring with your index fingertip and hold steady.',
+      thumb ? 'Keep pointing. Raise your thumb, then lower it toward your index. No contact needed. Lift it to rearm.'
+        : 'Keep pointing. Curl your middle finger toward your palm. Return to your relaxed pose to rearm.',
+      'Spread your fingers and show your palm briefly. Play has 10 rounds. Practice has unlimited ammo.',
     ]
     const action = (id: string, text: string, primary = false) =>
       '<button class="' + (primary ? 'btn primary' : 'chip') + '" data-action="' + id + '">' + text + '</button>'
-    const next = this.step < 3 ? 'Next' : { play:'Start Play', practice:'Start Practice', menu:'Finish' }[this.destination]
     const camera = '<canvas id="lessonVideo" width="480" height="360"></canvas>'
-    const stage = (connected && !this.mouse ? camera : '') +
+    const stage = (connected ? camera : '') +
       (this.step < 3 ? '<div class="bullseye"></div>' : '') +
-      (this.mouse && this.step === 3 ? action('lessonReload','Reload · R',true) : '') +
       '<i id="lessonDot" hidden></i>'
-    const controls = !connected && !this.mouse
-      ? action('connectLesson','Allow camera',true) + action('mouseLesson','Mouse tutorial')
-      : (this.mouse ? '' : action('mouseLesson','Use mouse')) +
-        (connected && this.step === 1 ? action('lessonCal','Calibrate') : '') +
-        action('nextLesson',next,true)
+    const controls = !connected ? action('connectLesson','Allow camera',true)
+      : this.step === 1 ? action('lessonCal','Calibrate') : ''
     return '<div class="lessonTop"><span>How to play · ' + this.step + ' / 3</span>' + action('skip','Skip') + '</div>' +
       '<h2>' + titles[this.step - 1] + '</h2><div class="lessonBody"><div class="instructions">' +
-      diagram(this.step,this.mouse,trigger) + '<p>' + instructions[this.step - 1] + '</p></div>' +
+      diagram(this.step,trigger) + '<p>' + instructions[this.step - 1] + '</p></div>' +
       '<div id="lessonStage">' + stage + '</div></div>' +
       '<div id="lessonStatus" role="status"></div><div class="row">' + controls + '</div>'
   }
@@ -67,13 +70,13 @@ export class Tutorial {
     this.tracked = !!point
     const dot = document.getElementById('lessonDot')
     if (dot) {
-      dot.hidden = !point || this.mouse || this.step === 3
+      dot.hidden = !point || this.step === 3
       if (point) {
         dot.style.left = point.x / W * 100 + '%'
         dot.style.top = point.y / H * 100 + '%'
       }
     }
-    if (!point) this.heldSince = -1
+    if (!point) this.pause()
     else if (!this.passed) {
       if (this.step === 1) {
         if (!this.inside(point)) this.heldSince = -1
@@ -82,6 +85,7 @@ export class Tutorial {
       }
       if (this.step === 2 && fire) this.passed = true
       if (this.step === 3 && reload) this.passed = true
+      if (this.passed) this.since = now
     }
   }
   inside(p: Point) {

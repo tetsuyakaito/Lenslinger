@@ -12,7 +12,7 @@ import {
   standard,
   type Sample,
 } from '../src/gesture'
-import { Round, mapPointer, CAPACITY } from '../src/game'
+import { Round, durations, formatTime, CAPACITY } from '../src/game'
 import { defaults } from '../src/settings'
 import { Metrics } from '../src/metrics'
 import { themes, themeAt, type Theme } from '../src/themes'
@@ -30,16 +30,6 @@ test('video mirrors exactly once and clamps reach bounds', () => {
   assert.equal(mapTip({ x: 0.1, y: 0.1 }, standard).x, 480)
   assert.equal(mapTip({ x: 0.99, y: 0.9 }, standard).x, 0)
   assert.ok(Math.abs(mapTip({ x: 0.5, y: 0.5 }, standard).y - 135) < 0.001)
-})
-test('letterbox and resize map to the same centre', () => {
-  for (const [w, h, y] of [
-    [1440, 810, 0],
-    [1024, 576, 96],
-  ])
-    assert.deepEqual(mapPointer(w / 2, y + h / 2, { left: 0, top: y, width: w, height: h }), {
-      x: 240,
-      y: 135,
-    })
 })
 test('synthetic joint geometry distinguishes bent and straight fingers', () => {
   const pts = Array.from({ length: 21 }, () => ({ x: 0.3, y: 0.8, z: 0 }))
@@ -629,10 +619,13 @@ test('isolated fingertip flips are ignored but sustained aim and whole-hand swee
   assert.deepEqual(guard.filter(flip, 50).tip, centre.tip)
   assert.equal(guard.filter(centre, 100), centre)
   assert.deepEqual(guard.filter(flip, 150).tip, centre.tip)
-  assert.equal(guard.filter(flip, 200), flip)
+  const transition = guard.filter(flip, 200)
+  assert.ok(transition.tip.y > centre.tip.y && transition.tip.y < flip.tip.y)
+  for (let i=1;i<=6;i++) guard.filter(flip, 200+i*50)
+  assert.equal(guard.filter(flip, 550), flip)
   const sweep = sample(.3,.25,.33)
-  assert.equal(guard.filter(sweep, 250), sweep)
-  assert.equal(guard.filter(centre, 600), centre)
+  assert.equal(guard.filter(sweep, 600), sweep)
+  assert.equal(guard.filter(centre, 900), centre)
 })
 
 test('brief detection loss holds the dot, disarms shooting, and lets countdown continue', () => {
@@ -690,4 +683,87 @@ test('a foreshortened palm can continue aim but cannot initiate tracking, fire o
   m[8] = {...m[0]}
   assert.equal(observe(m,1,true),null)
   assert.equal(observe([],1,true),null)
+})
+
+test('oversized reach keeps the calibrated centre while making every corner accessible in frame', () => {
+  const c = {...standard,left:-.02,right:.993,top:.006,bottom:1.01}
+  const original = {...c}
+  for (const sensitivity of [0,50,54,100]) {
+    for (const x of [.16,.84]) for (const y of [.16,.84])
+      assert.deepEqual(mapTip({x,y},c,9,sensitivity),{x:x<.5?480:0,y:y<.5?0:270})
+    const centre = mapTip({x:1-(c.left+c.right)/2,y:c.top+.59*(c.bottom-c.top)},c,9,sensitivity)
+    assert.ok(Math.abs(centre.x-240)<.001 && Math.abs(centre.y-135)<.001)
+  }
+  assert.deepEqual(c, original)
+})
+
+test('corner recovery never applies a complete horizontal or diagonal jump after one lost frame',()=>{
+  for(const y of [.55,.8]) {
+    const guard = new TipGuard()
+    const initial = {...pose(0),tip:{x:.45,y:.55},indexJoint:{x:.42,y:.54}}
+    const jump = {...initial,tip:{x:.29,y}}
+    guard.filter(initial,0)
+    assert.deepEqual(guard.filter(jump,200).tip,initial.tip)
+    let prev = initial.tip
+    for(let t=250;t<=900;t+=50) {
+      const tip=guard.filter(jump,t).tip
+      assert.ok(Math.hypot(tip.x-prev.x,tip.y-prev.y)<.04)
+      prev=tip
+    }
+    assert.deepEqual(prev,jump.tip)
+  }
+})
+
+test('wide reach leaves space for the wrist at the bottom without changing a narrower calibration',()=>{
+  const wide = {...standard,left:-.02,right:.99,top:.006,bottom:1.01}
+  assert.equal(mapTip({x:.5,y:.78},wide,9).y,270)
+  assert.ok(mapTip({x:.5,y:.78},standard,9).y < 270)
+  const guard = new TipGuard()
+  const edge = {...pose(0),tip:{x:.26,y:.78},wrist:{x:.32,y:.85},indexJoint:{x:.28,y:.75}}
+  guard.filter(edge,0)
+  const jitter = guard.filter({...edge,tip:{x:.29,y:.75}},50)
+  assert.ok(Math.hypot(jitter.tip.x-edge.tip.x,jitter.tip.y-edge.tip.y)<.02)
+})
+
+test('each timed round stops exactly at zero, freezes score and rejects late shots and reloads',()=>{
+  for(const duration of durations) {
+    const r = new Round(42)
+    r.duration = duration
+    assert.equal(formatTime(r.remaining), duration/60 + ':00')
+    r.step(.05, duration - .3)
+    r.fire({x:0,y:0})
+    r.slow = 1
+    assert.equal(formatTime(r.remaining),'0:01')
+    r.step(.05, .35)
+    assert.ok(r.finished)
+    assert.equal(r.time,duration)
+    assert.equal(formatTime(r.remaining),'0:00')
+    const final = JSON.stringify(r)
+    assert.equal(r.fire({x:0,y:0}),null)
+    assert.equal(r.reload(),false)
+    assert.equal(r.step(1),false)
+    assert.equal(JSON.stringify(r),final)
+  }
+})
+test('Practice has no deadline or difficulty ramp',()=>{
+  const r = new Round(42)
+  r.practice = true
+  r.step(.1,601)
+  assert.ok(!r.finished && r.pressure===0 && r.remaining===Infinity)
+  assert.ok(r.fire(r.birds[0])?.points)
+  assert.equal(r.ammo,10)
+})
+test('timed flights ramp up gradually, respect the crowd limit and stay within reach',()=>{
+  for (const level of [0,1,2]) {
+    const r = new Round(1234)
+    r.level = level
+    const initial = r.speed(0)
+    for (let frame=0;frame<3600;frame++) {
+      r.step(1/60)
+      assert.ok(r.birds.length <= r.capacity)
+      assert.ok(r.birds.every(b=>b.y>=36 && b.y<=228.001))
+      assert.ok(r.speed(0) <= initial*1.25)
+    }
+    assert.ok(r.finished && r.speed(0) > initial)
+  }
 })

@@ -5,7 +5,7 @@ import {
   H,
   TITLE,
   Round,
-  mapPointer,
+  durations, durationLabel, formatTime,
   levels,
   type Point,
 } from './game'
@@ -28,22 +28,36 @@ const world = el('world'),
 const params = new URLSearchParams(location.search)
 let theme = themeAt(params.get('art')),
   art = new Painter(theme)
-const bestKey = 'lenslinger.hammer.records.1'
-const best = { score: 0, peak: 0 }
-try {
-  const saved = JSON.parse(localStorage.getItem(bestKey) || '{}')
-  for (const k of ['score', 'peak'] as const)
-    if (Number.isSafeInteger(saved[k]) && saved[k] > 0) best[k] = saved[k]
-} catch {}
-function saveBest() {
-  if (round.practice || (round.score <= best.score && round.peak <= best.peak)) return
+// Untimed records remain in their original storage slot.
+const recordKey = (duration: number, level: number) => 'lenslinger.timed.1.' + duration + '.' + level
+function record(duration: number, level: number) {
+  const best = { score: 0, peak: 0 }
+  try {
+    const saved = JSON.parse(localStorage.getItem(recordKey(duration,level)) || '{}')
+    for (const k of ['score', 'peak'] as const)
+      if (Number.isSafeInteger(saved[k]) && saved[k] > 0) best[k] = saved[k]
+  } catch {}
+  return best
+}
+function finishRound() {
+  stopCamera()
+  const best = record(round.duration, round.level)
+  const high = round.score > best.score
   best.score = Math.max(round.score, best.score)
   best.peak = Math.max(round.peak, best.peak)
   try {
-    localStorage.setItem(bestKey, JSON.stringify(best))
+    localStorage.setItem(recordKey(round.duration,round.level),JSON.stringify(best))
   } catch {}
+  audio.tone(520, 780, .32)
+  show('results',
+    '<span class="eyebrow">' + durationLabel(round.duration) + ' · ' + levels[round.level] + '</span>' +
+    '<h2>' + (high ? 'New best!' : 'Time’s up!') + '</h2>' +
+    sessionStats() + btn('again','Play again',true) +
+    '<div class="row">' + btn('play','Change time') + chip('menu','Title screen') + '</div>',
+    'pausedCard results')
 }
 function sessionStats() {
+  const best = record(round.duration,round.level)
   const elapsed = Math.floor(round.time)
   const duration = Math.floor(elapsed / 60) + 'm ' + (elapsed % 60) + 's'
   const item = (name: string, value: number | string) =>
@@ -56,11 +70,8 @@ function sessionStats() {
     item('Top streak', round.peak) +
     item('Golden', round.gold) +
     item('Played', duration) +
-    '</section><p class="records">Best score ' +
-    best.score +
-    '　·　Best streak ' +
-    best.peak +
-    '</p>'
+    '</section>' + (round.practice ? '' : '<p class="records">Best score ' + best.score +
+      ' · Best streak ' + best.peak + '</p>')
   )
 }
 const audio = new Sound(),
@@ -74,10 +85,11 @@ let round = new Round(),
   aim: Point | null = null,
   lastResult = -1
 let lesson: Tutorial | null = null
-let input: 'mouse' | 'hand' = 'mouse'
+let lastPlayTick = 0
 type Screen =
   | 'menu'
   | 'select'
+  | 'results'
   | 'loading'
   | 'calibrate'
   | 'error'
@@ -150,9 +162,9 @@ function show(next: Screen, html = '', extra = '') {
   }
 }
 function menu() {
+  const best = record(prefs.duration,prefs.level)
   lesson = null
   stopCamera()
-  input = 'mouse'
   inSession = false
   round = new Round()
   forceCalibration = false
@@ -171,7 +183,7 @@ function menu() {
       btn('settings', 'Settings') +
       '</div>' +
       (best.score
-        ? '<span class="bestTitle">BEST ' +
+        ? '<span class="bestTitle">' + durationLabel(prefs.duration) + ' · ' + levels[prefs.level] + ' · BEST ' +
           String(best.score).padStart(6, '0') +
           ' · STREAK ' +
           best.peak +
@@ -183,26 +195,30 @@ function menu() {
       '</div>',
   )
 }
-function choose(practice: boolean) {
+function setupRound(practice: boolean) {
   round = new Round()
   round.practice = practice
+  round.duration = prefs.duration
   round.level = prefs.level
   perf = new Metrics()
   inSession = true
-  show(
-    'select',
-    '<h2>' +
-      (practice ? 'Practice range' : 'Choose controls') +
-      '</h2><p>' +
-      (practice
-        ? 'Unlimited ammo. Try a stationary target, then switch to moving targets.'
-        : 'You have 10 shots. Show an open palm or press R to reload.') +
-      '</p><p>' + instructions() + ' Or aim and click with a mouse.</p><div class="row">' +
-      btn('hands', 'Use camera', true) +
-      btn('mouse', 'Use mouse') +
-      '</div>' +
-      chip('menu', 'Back to title'),
-  )
+}
+function choose(practice: boolean) {
+  setupRound(practice)
+  const choices = durations.map(seconds => {
+    const best = record(seconds,round.level)
+    return '<button class="btn length" data-action="length" data-duration="' + seconds +
+      '" aria-pressed="' + (seconds === round.duration) + '"><strong>' + durationLabel(seconds) +
+      '</strong><small>' + (best.score ? 'Best ' + best.score : 'No score yet') + '</small></button>'
+  }).join('')
+  show('select', '<h2>' + (practice ? 'Practice range' : 'Choose your round') + '</h2>' +
+    (practice ? '<p>Unlimited ammo and no timer. Switch between stationary and moving targets.</p>'
+      : '<p>' + levels[round.level] + ' · Beat your best score before time runs out.</p>' +
+        '<div class="lengths" role="group" aria-label="Round length">' + choices + '</div>' +
+        '<p>10 shots. Reload with an open palm or press R.</p>') +
+    '<p>' + instructions() + '</p>' +
+    btn('hands',practice ? 'Start camera practice' : 'Start with camera',true) +
+    chip('menu','Back to title'), 'roundSetup')
 }
 function tutorial(destination: Tutorial['destination']) {
   lesson = new Tutorial(destination)
@@ -211,32 +227,27 @@ function tutorial(destination: Tutorial['destination']) {
 }
 function showLesson() {
   if (!lesson) return
-  lessonMouse = null
   show('lesson', lesson.render(prefs.trigger,!!camera?.stream?.active), 'lesson')
   lessonFeedback()
 }
 function lessonFeedback() {
   if (!lesson || screen !== 'lesson') return
-  const {step, mouse, tracked, passed} = lesson
-  const next = panel.querySelector<HTMLButtonElement>('[data-action=nextLesson]')
+  const {step, tracked, passed} = lesson
   const ok = tracked && passed
-  if (next && next.disabled === ok) {
-    next.disabled = !ok
-    if (ok && document.activeElement === panel.querySelector('[data-action=skip]'))
-      next.focus({preventScroll:true})
-  }
+  const upcoming = step === 1 ? 'Shoot' : step === 2 ? 'Reload'
+    : {play:'Play', practice:'Practice', menu:'Title screen'}[lesson.destination]
   const status = el('lessonStatus')
   status.parentElement!.classList.toggle('passed',ok)
-  const help = !next ? 'Choose your controls · Video stays on this device'
+  const help = !camera?.stream?.active ? 'Camera required · Video stays on this device'
     : !tracked ? 'Tracking paused · Show your whole hand and wrist in good light.'
-    : ok ? ['On target','Shot registered','Reloaded · You’re ready'][step - 1] + ' ✓'
+    : ok ? ['On target','Shot registered','Reloaded'][step - 1] + ' ✓ · ' + upcoming + ' in ' + lesson.seconds + 's'
     : step === 1 ? 'Hold inside the target'
-    : step === 2 ? mouse ? 'Click the ring' : gesture.armed ? 'Ready · Fire once' : thumb() ? 'Point and raise your thumb' : 'Relax your middle finger'
-    : mouse ? 'Press R or click Reload' : 'Hold your palm open'
+    : step === 2 ? gesture.armed ? 'Ready · Fire once' : thumb() ? 'Point and raise your thumb' : 'Relax your middle finger'
+    : 'Hold your palm open'
   if (status.textContent !== help) status.textContent = help
 }
 function lessonHand(s: Sample | null, stamp: number, now: number) {
-  if (!lesson || lesson.mouse) return
+  if (!lesson) return
   if (!s) gesture.reset()
   // Ignore early palm holds until the reload exercise actually starts.
   const event = s ? feedHand(s,stamp) : null
@@ -247,32 +258,18 @@ function lessonHand(s: Sample | null, stamp: number, now: number) {
 }
 function finishLesson(skip: boolean) {
   if (!lesson) return
-  const {destination, mouse: usingMouse} = lesson
+  const {destination} = lesson
   lesson = null
   prefs.tutorialSeen = true
   store()
   if (destination === 'menu') return menu()
-  if (skip) stopCamera()
-  choose(destination === 'practice')
-  if (!skip) usingMouse ? mouse() : run()
-}
-let lessonMouse: Point | null = null
-function lessonPointer(e: PointerEvent) {
-  if (!lesson?.mouse || screen !== 'lesson') return
-  const stage = el('lessonStage')
-  const p = mapPointer(e.clientX,e.clientY,stage.getBoundingClientRect())
-  lessonMouse = p
-  const shot = e.type === 'pointerdown' && e.button === 0 && lesson.inside(p)
-  lesson.update(p, performance.now(), shot)
-  lessonFeedback()
-}
-panel.addEventListener('pointermove',lessonPointer)
-panel.addEventListener('pointerdown',lessonPointer)
-function lessonReload() {
-  if (lesson?.mouse && screen === 'lesson' && lesson.step === 3) {
-    lesson.update({x:0,y:0},performance.now(),false,true)
-    lessonFeedback()
+  if (skip && !camera?.stream?.active) {
+    stopCamera()
+    return choose(destination === 'practice')
   }
+  setupRound(destination === 'practice')
+  if (camera?.stream?.active) run()
+  else hand()
 }
 function stopCamera() {
   camera?.stop()
@@ -282,28 +279,20 @@ function stopCamera() {
   tracking = new Tracking()
   lastResult = -1
 }
-function mouse() {
-  stopCamera()
-  input = 'mouse'
-  aim = null
-  ready = true
-  run()
-}
 function hand(recalibrate = false) {
   sessionDefaults = false
   forceCalibration = recalibrate
-  if (recalibrate && camera?.stream?.active && input === 'hand') {
+  if (recalibrate && camera?.stream?.active) {
     cal = new Calibrator()
     calibrate()
     return
   }
   stopCamera()
   videoDelayed = false
-  input = 'hand'
   show(
     'loading',
     '<h2>Connecting camera</h2><p>Allow video in the browser’s camera prompt. Frames stay on this device. Loading hand tracking…</p>' +
-      (lesson ? btn('mouseLesson','Mouse tutorial') + chip('skip','Skip') : inSession ? btn('mouse', 'Use mouse instead') : '') +
+      (lesson ? chip('skip','Skip') : '') +
       chip('menu', 'Back to title'),
   )
   const guard = new TipGuard()
@@ -350,7 +339,7 @@ function hand(recalibrate = false) {
           reason +
           '</p><div class="row">' +
           btn('retry', 'Retry') +
-          (lesson ? btn('mouseLesson','Mouse tutorial',true) + chip('skip','Skip') : inSession ? btn('mouse', 'Use mouse', true) : '') +
+          (lesson ? chip('skip','Skip') : '') +
           '</div>' +
           chip('menu', 'Back to title'),
       )
@@ -369,7 +358,6 @@ function calibrate() {
         'Point with your index. Hold your middle finger at rest, then pull it toward your palm and release twice.',
       ][cal.stage] +
       '</p><div class="demo" id="guide"><canvas id="preview" width="400" height="300"></canvas><div id="reach" hidden></div><i class="dot" id="tip" hidden></i><i class="dot" id="palm" hidden style="background:#ff7ca3"></i><i class="dot" id="middle" hidden style="background:#57f2ca"></i></div><p id="progress">Looking for a hand…</p><div class="row">' +
-      (inSession ? btn('mouse', 'Use mouse') : '') +
       btn('next', thumb() || cal.stage === 1 ? (inSession ? 'Finish' : 'Save') : 'Next', true) +
       '</div><div class="row">' +
       (lesson ? chip('lessonReturn','Keep current range') + chip('skip','Skip') : inSession ? chip('defaults', 'Use default range') : '') +
@@ -413,7 +401,9 @@ function feedCalibration(s: Sample | null) {
 function track(s: Sample | null, stamp: number, now: number) {
   const c = sessionDefaults ? standard : (prefs.cal ?? standard)
   const full = !!s && !s.aimOnly
+  const wasPaused = tracking.paused
   const ok = tracking.update(now, !!s, full)
+  if (wasPaused && !tracking.paused) lastPlayTick = now
   ready = full && ok
   if (centering) {
     centering.add(s, stamp, c)
@@ -437,14 +427,14 @@ function track(s: Sample | null, stamp: number, now: number) {
   else if (event.reload) reload()
 }
 function paused() {
-  return screen !== 'game' || !!centering || (input === 'hand' && tracking.paused)
+  return screen !== 'game' || !!centering || tracking.paused
 }
 function shoot(p: Point, stamp: number) {
-  if (paused() || !ready) return
+  // A camera result can arrive between the deadline and the next render.
+  if (paused() || !ready || performance.now() - lastPlayTick >= round.remaining * 1000) return
   const result = round.fire(p, hitsBird)
   if (!result) return
-  if (input === 'hand') perf.sample(perf.latency, performance.now() - stamp)
-  if (result.points) saveBest()
+  perf.sample(perf.latency, performance.now() - stamp)
   if (prefs.reduce) round.slow = 0
   audio.shot(result.points > 0)
   art.shot(result.bird ?? p, result.points, clock, 6 + perf.quality * 5, result.bird?.golden)
@@ -460,7 +450,7 @@ function refresh() {
   if (round.practice) return
   const reload = el('reload')
   reload.classList.toggle('empty', !round.ammo)
-  reload.textContent = round.ammo ? 'Reload · R' : 'Empty · Reload'
+  reload.textContent = round.ammo ? 'Reload · Palm / R' : 'Empty · Palm / R'
 }
 function sensitivityControl() {
   return '<div class="sensitivity"><label><span>Aim sensitivity <output for="sensitivity" id="sensitivityValue">' +
@@ -473,18 +463,25 @@ function setSensitivity(value: number) {
   el('sensitivityValue').textContent = String(value)
   store()
 }
+function refreshClock() {
+  if (round.practice) return
+  const timer = el('timer')
+  const label = formatTime(round.remaining)
+  if (timer.textContent !== label) timer.textContent = label
+  timer.classList.toggle('urgent', round.remaining <= 10)
+}
 function run() {
-  if (input === 'hand') {
-    tracking = new Tracking()
-    gesture.reset()
-    ready = false
-  }
+  tracking = new Tracking()
+  gesture.reset()
+  ready = false
+  lastPlayTick = performance.now()
   show('game')
   hud.innerHTML = bar + (round.practice
     ? '<section class="drill plate"><button data-action="move">' +
       (round.moving ? 'Moving' : 'Stationary') + '</button></section>' +
-      (input === 'hand' ? '<section class="drill plate">' + sensitivityControl() + '</section>' : '')
-    : '<button id="reload" class="reload" data-action="reload"></button>')
+      '<section class="drill plate">' + sensitivityControl() + '</section>'
+    : '<div id="timer" class="plate" role="timer"></div><span id="reload" class="reload"></span>')
+  refreshClock()
   refresh()
 }
 function pause() {
@@ -494,11 +491,7 @@ function pause() {
       sessionStats() +
       btn('resume', 'Resume', true) +
       btn('settings', 'Settings') +
-      btn(
-        input === 'hand' ? 'mouse' : 'hands',
-        input === 'hand' ? 'Switch to mouse' : 'Switch to camera',
-      ) +
-      (input === 'hand' ? btn('recal', 'Recalibrate') : '') +
+      btn('recal', 'Recalibrate') +
       chip('menu', 'End session · Title screen'),
     'pausedCard',
   )
@@ -530,7 +523,7 @@ function settings() {
       '<label>Shoot gesture<select id="trigger"><option value="thumb">Thumb</option><option value="middle"' +
       (thumb() ? '' : ' selected') + '>Middle-finger curl</option></select></label>' +
       sensitivityControl() +
-      select('level', 'Difficulty', levels, prefs.level) +
+      (inSession && !round.practice ? '<label>Difficulty <span>' + levels[round.level] + ' · Round active</span></label>' : select('level', 'Difficulty', levels, prefs.level)) +
       select('quality', 'Graphics', qualities, prefs.quality) +
       range('smoothing', 'Aim smoothing', 80) +
       '<label><span>Aim lift <output id="liftValue" for="lift">' +
@@ -616,25 +609,6 @@ document.addEventListener('click', (event) => {
     case 'skip':
       finishLesson(true)
       break
-    case 'mouseLesson':
-      if (!lesson) break
-      stopCamera()
-      input = 'mouse'
-      lesson.mouse = true
-      lesson.step = 1
-      showLesson()
-      break
-    case 'lessonReload':
-      lessonReload()
-      break
-    case 'nextLesson':
-      if (!lesson?.passed || !lesson.tracked) break
-      if (lesson.step === 3) finishLesson(false)
-      else {
-        lesson.step++
-        showLesson()
-      }
-      break
     case 'scene':
       theme = themes[(themes.indexOf(theme) + 1) % themes.length]
       menu()
@@ -645,10 +619,25 @@ document.addEventListener('click', (event) => {
       node.textContent = prefs.mute ? 'Sound off' : 'Sound on'
       store()
       break
+    case 'length': {
+      const duration = durations.find(value => value === Number(node.dataset.duration))
+      if (!duration) break
+      prefs.duration = round.duration = duration
+      store()
+      for (const button of panel.querySelectorAll('[data-action=length]'))
+        button.setAttribute('aria-pressed', String(button === node))
+      break
+    }
     case 'play':
+      choose(false)
+      break
     case 'practice':
-      if (!prefs.tutorialSeen) return tutorial(action)
-      choose(action === 'practice')
+      if (!prefs.tutorialSeen) return tutorial('practice')
+      choose(true)
+      break
+    case 'again':
+      setupRound(false)
+      hand()
       break
     case 'next':
       if (cal.ready) {
@@ -660,7 +649,6 @@ document.addEventListener('click', (event) => {
           else if (inSession) run()
           else {
             stopCamera()
-            input = 'mouse'
             settings()
             panel.querySelector('[data-action=reset]')!.textContent = 'Saved · Recalibrate'
           }
@@ -674,13 +662,11 @@ document.addEventListener('click', (event) => {
       hand(forceCalibration)
       break
     case 'hands':
+      if (!prefs.tutorialSeen) return tutorial(round.practice ? 'practice' : 'play')
       hand()
       break
     case 'recal':
       hand(true)
-      break
-    case 'mouse':
-      mouse()
       break
     case 'menu':
       menu()
@@ -713,9 +699,6 @@ document.addEventListener('click', (event) => {
       round.next = round.time
       node.textContent = round.moving ? 'Moving' : 'Stationary'
       break
-    case 'reload':
-      reload()
-      break
   }
 })
 let liftUntil = 0
@@ -738,7 +721,7 @@ document.addEventListener('keyup', (e) => {
   if (e.key.toLowerCase() === 'c') endCentering(true)
 })
 document.addEventListener('keydown', (e) => {
-  if (screen === 'game' && input === 'hand' && !e.ctrlKey && !e.altKey && !e.metaKey &&
+  if (screen === 'game' && !e.ctrlKey && !e.altKey && !e.metaKey &&
       e.key.toLowerCase() === 'c' && !e.repeat && !centering &&
       !(e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement)) {
     e.preventDefault()
@@ -749,7 +732,7 @@ document.addEventListener('keydown', (e) => {
     return
   }
   if (centering && e.key !== 'Escape') return
-  if (screen === 'game' && input === 'hand' && !e.ctrlKey && !e.altKey && !e.metaKey &&
+  if (screen === 'game' && !e.ctrlKey && !e.altKey && !e.metaKey &&
       (e.key === 'ArrowUp' || e.key === 'ArrowDown') &&
       !(e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement)) {
     e.preventDefault()
@@ -762,29 +745,16 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.repeat) return
   if (e.key === 'Escape') back()
-  if (e.key.toLowerCase() === 'r') screen === 'game' ? reload() : lessonReload()
+  if (e.key.toLowerCase() === 'r' && screen === 'game') reload()
 })
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    if (screen === 'lesson') lesson?.pause()
     if (screen === 'game') pause()
     void audio.ctx?.suspend()
   } else if (audio.ctx) void audio.ctx.resume()
 })
 window.addEventListener('pagehide', stopCamera)
-function pointer(e: PointerEvent) {
-  if (input === 'mouse' && screen === 'game')
-    aim = mapPointer(e.clientX, e.clientY, world.getBoundingClientRect())
-}
-world.addEventListener('pointermove', pointer)
-world.addEventListener('pointerleave', () => {
-  if (input === 'mouse') aim = null
-})
-world.addEventListener('pointerdown', (e) => {
-  if (input === 'mouse' && screen === 'game' && e.button === 0) {
-    pointer(e)
-    shoot(aim!, performance.now())
-  }
-})
 class Meadow extends Phaser.Scene {
   layer!: Phaser.Textures.CanvasTexture
   create() {
@@ -807,16 +777,22 @@ class Meadow extends Phaser.Scene {
       if (video && camera && camera.video.readyState >= 2) {
         video.getContext('2d')?.drawImage(camera.video,0,0,video.width,video.height)
       }
-      if (video && lesson.tracked && now - lastResult > 500) lessonHand(null,now,now)
-      if (lesson.mouse && lessonMouse && lesson.step === 1 && !lesson.passed) {
-        lesson.update(lessonMouse,now)
-        lessonFeedback()
+      if (video && lesson.tracked && now - lastResult > AIM_HOLD_MS) lessonHand(null,now,now)
+      if (lesson.passed && !document.hidden) {
+        const seconds = lesson.seconds
+        if (lesson.advanceDue(now)) {
+          if (lesson.step === 3) finishLesson(false)
+          else {
+            lesson.step++
+            showLesson()
+          }
+        } else if (lesson.seconds !== seconds) lessonFeedback()
       }
     }
     perf.frame(now, prefs.quality)
     const dt = Math.min(0.1, ms / 1000),
       game = screen === 'game'
-    if (game && input === 'hand') {
+    if (game) {
       if (now - lastResult > AIM_HOLD_MS) {
         tracking.update(now, false, false)
         gesture.reset()
@@ -824,19 +800,23 @@ class Meadow extends Phaser.Scene {
       }
       if (!tracking.visible(now)) aim = null
     }
-    const step = paused() ? 0 : dt
+    const elapsed = paused() ? 0 : Math.max(0, now - lastPlayTick) / 1000
+    lastPlayTick = now
+    const step = Math.min(dt, elapsed)
     if (prefs.reduce) round.slow = 0
     const tick = screen === 'menu' || screen === 'select' ? dt : step * round.scale
     clock += tick
-    if (step) {
-      if (round.step(step) && !round.practice) audio.tone(165, 84, 0.1, 0.04)
+    if (elapsed) {
+      if (round.step(step, elapsed) && !round.practice) audio.tone(165, 84, 0.1, 0.04)
+      if (round.finished) return finishRound()
+      refreshClock()
     }
     if (game) {
       if (centering) {
         message(centering.correction(now) === null
           ? 'Point at the centre ring · Keep holding C'
           : 'Point at the centre ring · Release C to set height')
-      } else if (input === 'hand' && tracking.paused)
+      } else if (tracking.paused)
         message(
           tracking.stable < 0
             ? videoDelayed
@@ -846,13 +826,13 @@ class Meadow extends Phaser.Scene {
             : 'Aim now · Starting in ' +
                 Math.max(1, Math.ceil((tracking.countdown - now + tracking.stable) / 1000)),
         )
-      else if (input === 'hand' && !tracking.visible(now))
+      else if (!tracking.visible(now))
         message('Tracking lost · Keep your wrist in view')
-      else if (input === 'hand' && tracking.partial(now))
+      else if (tracking.partial(now))
         message('Aim only · Turn your wrist slightly to shoot')
-      else if (input === 'hand' && now < liftUntil) message(liftNotice)
+      else if (now < liftUntil) message(liftNotice)
       else if (round.slow > 0) message('Slow motion' + (!round.ammo ? ' · Reload' : ''))
-      else if (!round.ammo) message(input === 'hand' ? 'Show an open palm or press R' : 'Press R or click Reload')
+      else if (!round.ammo) message('Show an open palm or press R')
       else message('')
     }
     if (now > nextReport) {
@@ -890,7 +870,7 @@ class Meadow extends Phaser.Scene {
     }
     const q = prefs.reduce ? 0 : perf.quality
     art.trigger =
-      game && input === 'hand'
+      game
         ? { armed: ready && gesture.armed && round.ammo > 0, progress: gesture.progress }
         : null
     art.paint(this.layer.context, round, clock, tick, q, game ? aim : null, !inSession)

@@ -5,11 +5,13 @@ export const TITLE = 'Lenslinger',
   RELOAD_MS = 1000
 export type Point = { x: number; y: number }
 export const clamp = (n: number, min = 0, max = 1) => Math.min(max, Math.max(min, n))
-export const mapPointer = (
-  x: number,
-  y: number,
-  r: { left: number; top: number; width: number; height: number },
-) => ({ x: clamp((x - r.left) / r.width) * W, y: clamp((y - r.top) / r.height) * H })
+export const durations = [60, 120, 300] as const
+export type Duration = typeof durations[number]
+export const durationLabel = (seconds: Duration) => seconds === 60 ? '60 sec' : seconds / 60 + ' min'
+export function formatTime(seconds: number) {
+  const whole = Math.ceil(Math.max(0, seconds))
+  return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0')
+}
 export const levels = ['Breeze', 'Standard', 'Swift']
 export const types = [
   { name: 'Robin', base: 100, rarity: 1, speed: 1, r: 14 },
@@ -35,7 +37,23 @@ export class Round {
   hits = 0
   streak = 0
   score = 0
+  duration: Duration = 60
   time = 0
+  get remaining() {
+    return this.practice ? Infinity : Math.max(0, this.duration - this.time)
+  }
+  get finished() {
+    return this.remaining === 0
+  }
+  // Ease in over the opening seconds and keep the last stretch playable.
+  get pressure() {
+    if (this.practice) return 0
+    const progress = clamp((this.time / this.duration - .08) / .87)
+    return progress * progress * (3 - 2 * progress)
+  }
+  get capacity() {
+    return this.practice ? 1 : 2 + this.level + Number(this.pressure >= .65 && this.level > 0)
+  }
   emptyAt = -1
   next = 0
   serial = 0
@@ -63,13 +81,14 @@ export class Round {
     const dir = practice ? 1 : this.random() < 0.5 ? 1 : -1
     const dice = this.random()
     const kind = practice ? this.serial % 3 : dice < 0.55 ? 0 : dice < 0.87 ? 1 : 2
-    const pack = !practice && this.birds.length <= 1 && this.serial > 0 && this.random() < 0.19
+    const room = this.capacity - this.birds.length
+    const pack = !practice && room >= 2 && this.serial > 0 && this.random() < .19 + .09 * this.pressure
     const path: Flight = pack
       ? 'flock'
       : (['dive', 'zigzag', 'glide', 'wave'] as const)[Math.floor(this.random() * 4)]
-    const base = 72 + this.random() * 81
+    const base = 83 + this.random() * 70
     const entry = (pack ? 77 : 31) + this.random() * 52
-    for (let i = 0; i < (pack ? 3 : 1); i++) {
+    for (let i = 0; i < (pack ? Math.min(room, 3) : 1); i++) {
       const id = this.serial++,
         leader = dir > 0 ? entry : W - entry
       this.birds.push({
@@ -81,25 +100,30 @@ export class Round {
         frame: 0,
         golden: !practice && this.random() < 0.05,
         base: base + [0, -27, 27][i],
-        x: practice ? [240, 110, 365, 172, 300][id % 5] : leader - dir * [0, 39, 55][i],
+        x: practice ? [240, 110, 365, 172, 300][id % 5] : leader - dir * [0, 38, 64][i],
         y: practice ? [128, 80, 135, 170, 85][id % 5] : 228,
       })
     }
   }
   speed(kind: number) {
-    return [31, 48, 71][this.level] * types[kind].speed
+    return [31, 48, 71][this.level] * types[kind].speed * (1 + this.pressure * [.12, .22, .25][this.level])
   }
-  step(dt: number) {
-    this.time += dt
+  step(dt: number, elapsed = dt) {
+    if (this.finished) return false
+    this.time += elapsed
+    if (!this.practice && this.remaining < 1e-8) {
+      this.time = this.duration
+      return false
+    }
     const rate = this.scale
     this.slow = Math.max(0, this.slow - dt)
     dt *= rate
     this.flightTime += dt
-    const space = this.birds.length < (this.practice ? 1 : this.level + 1)
+    const space = this.birds.length < this.capacity
     let launch = false
     if (space && this.flightTime >= this.next) {
       this.spawn()
-      this.next = this.flightTime + (this.practice ? 0.24 : 1.4 + this.random() * 0.95)
+      this.next = this.flightTime + (this.practice ? .24 : 1.52 - .15 * this.level - .46 * this.pressure + this.random() * .55)
       launch = true
     }
     for (let i = this.birds.length - 1; i >= 0; i--) {
@@ -117,31 +141,35 @@ export class Round {
       const t = b.age - 0.22
       b.x += dt * b.dir * this.speed(b.kind)
       const t0 = Math.max(0, t - 1)
+      const intensity = 1 + .28 * this.pressure
+      const phase = b.id * 2.4
       let path = b.base
       switch (b.path) {
         case 'dive':
-          path += 51 * Math.exp(-(((t0 - 1.55) / 0.61) ** 2)) - 10 * Math.sin(t0 * 1.2)
+          path += (39 + 10 * this.pressure) * Math.exp(-(((t0 - 1.25 - .35 * (b.id % 3)) / .73) ** 2)) - 11 * Math.sin(t0 * 1.35)
           break
         case 'zigzag':
-          path += 16 * Math.asin(Math.sin(t0 * 2.75))
+          path += 19 * intensity * Math.sin(t0 * 2.35 + phase) + 4 * Math.sin(t0 * 4.7 + phase)
           break
         case 'glide':
-          path += 8 * Math.sin(t0 * 1.3) + Math.min(18, t0 * 4)
+          path += 13 * Math.sin(t0 * 1.25 + phase) + Math.min(18, t0 * 4)
           break
         case 'flock':
-          path += 9 * Math.sin(t0 * 2)
+          path += 12 * Math.sin(t0 * 1.8) + 4 * Math.sin(t0 * 2.5 + phase)
           break
         case 'wave':
-          path += (6 + this.level * 4) * Math.sin(t * 1.6 + b.id) + 4 * this.level * Math.sin(t * 3)
+          path += (11 + this.level * 3) * intensity * Math.sin(t * 1.7 + phase) + 5 * Math.sin(t * 3)
       }
-      b.y = path + (228 - path) * Math.pow(1 - clamp(t / 1.15), 2)
+      // A readable, smooth takeoff keeps the first shot possible by hand.
+      const rise = clamp(t / 1.15)
+      b.y = 228 + (path - 228) * rise * rise * (3 - 2 * rise)
 
       if (b.x > W + 21 || b.x < -21) this.birds.splice(i, 1)
     }
     return launch
   }
   fire(aim: Point, hit?: (bird: Bird, aim: Point) => boolean) {
-    if (!this.ammo) return null
+    if (this.finished || !this.ammo) return null
     if (!this.practice) this.ammo--
     this.shots++
     if (!this.ammo) this.emptyAt = this.time
@@ -175,7 +203,7 @@ export class Round {
     return { points, bird }
   }
   reload() {
-    if (this.practice || this.ammo === CAPACITY) return false
+    if (this.finished || this.practice || this.ammo === CAPACITY) return false
     this.reloads++
     this.ammo = CAPACITY
     this.emptyAt = -1

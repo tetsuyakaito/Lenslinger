@@ -1,3 +1,4 @@
+import {simulateHand} from './hand-fixture.mjs'
 // Deterministic integration test. This uses landmarks, not live camera frames.
 // Run with the same CHROME and URL as npm run smoke.
 import { chromium } from 'playwright-core'
@@ -8,50 +9,12 @@ try {
   const page=await browser.newPage({viewport:{width:1280,height:720}})
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
-  await page.addInitScript(()=>{
-    navigator.mediaDevices.getUserMedia=async()=>{
-      const c=document.createElement('canvas')
-      c.width=640
-      c.height=480
-      setInterval(()=>c.getContext('2d').fillRect(0,0,640,480),40)
-      return c.captureStream(25)
-    }
-    window.pose='lost'
-    window.Worker=class {
-      terminate() {}
-      postMessage(data) {
-        if (data.root) return queueMicrotask(()=>this.onmessage({data:{ready:true}}))
-        data.frame.close()
-        const down=window.pose==='down'
-        const middle=window.middle
-        const hand=(x,y)=>({x:.5+(x-(middle ? .25 : 1.09))*.13,y:.558+(y+(middle ? .84 : 0))*.13*4/3,z:0})
-        const m=Array.from({length:21},()=>hand(0,0))
-        m[0]=hand(0,1)
-        m[2]=hand(-.15,.32)
-        m[3]=hand(.02,down ? .05 : -.25)
-        m[4]=hand(.25,down ? -.15 : -.66)
-        for(let j=5;j<=8;j++)m[j]=middle ? hand(.25,-(j-5)*.28) : hand(.25+(j-5)*.28,0)
-        for (const i of [9,13,17]) {
-          m[i+1]=hand(0,-.45)
-          if (window.pose==='palm'){
-            m[i+2]=hand(0,-.75)
-            m[i+3]=hand(0,-.95)
-          }else{
-            const a=window.pose==='curl'?2.5:Math.PI/2
-            for (const [k,d] of [[2,.3],[3,.5]]) m[i+k]=hand(d*Math.sin(a),-.45-d*Math.cos(a))
-          }
-        }
-        if (window.pose==='side') m[9]={...m[0]}
-        const marks=window.pose==='lost'?[]:m
-        queueMicrotask(()=>this.onmessage({data:{marks,stamp:data.stamp,cost:1}}))
-      }
-    }
-  })
+  await page.addInitScript(simulateHand)
   page.setDefaultTimeout(6500)
   const pose=name=>page.evaluate(name=>{window.pose=name},name)
   const click=a=>page.locator('[data-action="'+a+'"]').click()
   const status=label=>page.locator('#lessonStatus').filter({hasText:label}).waitFor()
-  const next=()=>click('nextLesson')
+  const step=n=>page.locator('.lessonTop').filter({hasText:n+' / 3'}).waitFor()
   const capture=async name=>{
     if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/'+name+'.png'})
   }
@@ -75,23 +38,30 @@ try {
     await status('Tracking paused')
     await pose('up')
     await status('On target')
+    assert.match(await page.innerText('#lessonStatus'),/3s/)
     await capture('aim')
     await pose('lost')
     await status('Tracking paused')
-    assert.ok(await page.locator('[data-action=nextLesson]').isDisabled())
+    assert.equal(await page.locator('[data-action=nextLesson]').count(),0)
+    if(trigger==='thumb') {
+      await page.waitForTimeout(5200)
+      await step(1)
+    }
+    const resumed=Date.now()
     await pose('up')
-    await next()
+    await step(2)
+    assert.ok(Date.now()-resumed>=2400 && Date.now()-resumed<4250)
     await status('Ready')
     await capture(trigger)
     await pose(trigger==='thumb'?'down':'curl')
     await status('Shot registered')
-    await next()
+    await step(3)
     await pose('palm')
     await status('Reloaded')
     await capture('palm')
     assert.equal(await page.locator('#score').count(),0)
-    await next()
     await page.waitForSelector('#score')
+    assert.equal(await page.locator('#timer').count(),0)
     await capture('practice')
     await page.locator('#sensitivity').press('End')
     assert.equal(await page.innerText('#sensitivityValue'),'100')

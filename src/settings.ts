@@ -1,8 +1,10 @@
+import { durations, type Duration } from './game'
 import type { Calibration, Trigger } from './gesture'
 export const key = 'lenslinger.curl90.1'
 export const defaults = {
   quality: 3,
   level: 1,
+  duration: 60 as Duration,
   volume: 55,
   mute: false,
   reduce: false,
@@ -22,6 +24,7 @@ export function read() {
       data.cal.fullCurl - data.cal.restCurl >= .27)) data.cal = null
     // Older builds unconditionally wrote "curl90", even on a volume change.
     data.trigger = data.trigger === 'middle' ? 'middle' : 'thumb'
+    if (!durations.includes(data.duration)) data.duration = defaults.duration
     if (!Number.isFinite(data.sensitivity) || data.sensitivity < 0 || data.sensitivity > 100)
       data.sensitivity = 50
     return { ...defaults, ...data } as typeof defaults

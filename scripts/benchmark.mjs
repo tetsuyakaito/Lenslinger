@@ -1,3 +1,4 @@
+import {simulateHand} from '../tests/hand-fixture.mjs'
 import { chromium } from 'playwright-core'
 const b = await chromium.launch({
   executablePath: process.env.CHROME,
@@ -11,16 +12,19 @@ const b = await chromium.launch({
 const url = process.env.URL || 'http://127.0.0.1:4173/'
 try {
   const p = await b.newPage({ viewport: { width: 1280, height: 720 } })
-  console.log('Chromium', b.version(), '1280 × 720. Mouse, default difficulty and seed.')
+  await p.addInitScript(simulateHand)
+  await p.addInitScript(()=>localStorage.setItem('lenslinger.curl90.1',JSON.stringify({tutorialSeen:true})))
+  console.log('Chromium', b.version(), '1280 × 720. Simulated hand, default difficulty.')
   for (const level of [0, 1, 2, 3]) {
     await p.goto(url)
     await p.locator('[data-action=settings]').click()
     await p.selectOption('#quality', String(level))
     await p.locator('[data-action=back]').click()
     await p.locator('[data-action=play]').click()
-    await p.locator('[data-action=mouse]').click()
-    await p.mouse.move(580, 300)
-    await p.waitForTimeout(1000)
+    await p.evaluate(()=>{window.pose='up'})
+    await p.locator('[data-action=hands]').click()
+    await p.waitForSelector('#timer')
+    await p.waitForTimeout(3200)
     const data = await p.evaluate(
       () =>
         new Promise((resolve) => {
